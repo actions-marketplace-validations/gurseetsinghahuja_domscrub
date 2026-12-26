@@ -8,6 +8,7 @@ import { deSteuerIdValidator, isValidDeSteuerId } from './de-steuerid.mjs';
 import { brCpfValidator, isValidBrCpf } from './br-cpf.mjs';
 import { usSsnValidator, isValidUsSsn } from './us-ssn.mjs';
 import { jpMyNumberValidator, isValidJpMyNumber } from './jp-mynumber.mjs';
+import { gbNhsValidator, isValidGbNhs } from './gb-nhs.mjs';
 import {
   secretsValidator,
   emailValidator,
@@ -26,6 +27,7 @@ const DEFAULT_VALIDATORS = Object.freeze([
   brCpfValidator,
   usSsnValidator,
   jpMyNumberValidator,
+  gbNhsValidator,
   secretsValidator,
   emailValidator,
   phoneValidator
@@ -271,6 +273,8 @@ export {
   isValidUsSsn,
   jpMyNumberValidator,
   isValidJpMyNumber,
+  gbNhsValidator,
+  isValidGbNhs,
   secretsValidator,
   emailValidator,
   phoneValidator,

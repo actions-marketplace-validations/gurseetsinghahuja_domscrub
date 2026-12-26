@@ -78,6 +78,9 @@ export declare function isValidUsSsn(candidate: string): boolean;
 export declare const jpMyNumberValidator: Validator;
 export declare function isValidJpMyNumber(candidate: string): boolean;
 
+export declare const gbNhsValidator: Validator;
+export declare function isValidGbNhs(candidate: string): boolean;
+
 export declare const secretsValidator: Validator;
 export declare const emailValidator: Validator;
 export declare const phoneValidator: Validator;
