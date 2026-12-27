@@ -27,6 +27,8 @@ export {
   isValidUsSsn,
   jpMyNumberValidator,
   isValidJpMyNumber,
+  gbNhsValidator,
+  isValidGbNhs,
   secretsValidator,
   emailValidator,
   phoneValidator,

@@ -155,6 +155,7 @@ Unlike naive regular expressions that blur every 10-digit order number or CSS ti
 | Brazilian CPF | `br-cpf.mjs` | 11 digits, double MOD-11 check digits, repeated-digit sequences rejected |
 | US Social Security Number | `us-ssn.mjs` | SSA area, group, and serial allocation exclusion rules |
 | Japanese MyNumber | `jp-mynumber.mjs` | 12-digit weighted Modulo-11 check digit |
+| UK NHS Number | `gb-nhs.mjs` | 10-digit weighted Modulo-11 check digit; ungrouped digits need `NHS` before them |
 | Live Secrets & Tokens | `secrets.mjs` | JWT structures, OpenAI, Anthropic, Stripe, GitHub PAT, AWS, Slack, and PEM keys |
 
 ### Open Country Validator PR Opportunities (Good First Issues)
@@ -171,7 +172,6 @@ Want to contribute to open-source privacy tooling? Pick any country below and fo
 | Spain | `ES` | DNI / NIE | Modulo-23 control letter table (`TRWAGMYFPDXBNJZSQVHLCKE`) | Open for PR |
 | Italy | `IT` | Codice Fiscale (16 chars) | Odd/even alphanumeric weight table Modulo-26 | Open for PR |
 | Poland | `PL` | PESEL (11 digits) | Weights `[1, 3, 7, 9]` Modulo-10 + century-encoded month | Open for PR |
-| United Kingdom | `GB` | NHS Number (10 digits) | Weights `10..2` Modulo-11 check digit | Open for PR |
 | Canada | `CA` | Social Insurance Number (SIN) | 9-digit Luhn Modulo-10 | Open for PR |
 | Brazil | `BR` | CPF (11 digits) | Dual cascading Modulo-11 check digits | Shipped in v1.0.2 (#17) |
 | Australia | `AU` | Tax File Number (TFN) | 8/9-digit weighted Modulo-11 (`[1,4,3,7,5,8,6,9,10]`) | Open for PR |

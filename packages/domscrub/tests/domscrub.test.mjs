@@ -37,6 +37,8 @@ import {
   isValidUsSsn,
   isValidJpMyNumber,
   jpMyNumberValidator,
+  isValidGbNhs,
+  gbNhsValidator,
   isValidJwt,
   scanDomCoordinates,
   pixelateRgbaBuffer,
@@ -1586,5 +1588,43 @@ test('Japanese MyNumber validator checks the weighted Modulo-11 digit and leaves
   // The same 12 digits inside a longer number are not a MyNumber.
   for (const text of ['1234567890185', '51234567890188', '4123 1234 5678 9018', '1234 5678 9018 4123', 'A123456789018', 'FI99 1234 5678 9018 85']) {
     assert.deepEqual(jpMyNumberValidator.detect(text), [], text);
+  }
+});
+
+test('UK NHS Number validator checks the weighted Modulo-11 digit and leaves timestamps and phone numbers alone', () => {
+  // Synthetic numbers. The second one has a remainder of 0, so its check digit is 0.
+  const valid = ['9990000018', '1000000060'];
+  for (const n of valid) {
+    assert.equal(isValidGbNhs(n), true, n);
+    assert.equal(isValidGbNhs(`${n.slice(0, 3)} ${n.slice(3, 6)} ${n.slice(6)}`), true);
+    assert.equal(isValidGbNhs(`${n.slice(0, 3)}-${n.slice(3, 6)}-${n.slice(6)}`), true);
+
+    // Changing any single digit breaks the check digit.
+    for (let i = 0; i < 10; i++) {
+      for (let d = 0; d <= 9; d++) {
+        const other = n.slice(0, i) + d + n.slice(i + 1);
+        assert.equal(isValidGbNhs(other), other === n, other);
+      }
+    }
+  }
+
+  // A computed check digit of 10 is never valid, whatever the last digit is.
+  for (let d = 0; d <= 9; d++) assert.equal(isValidGbNhs(`100000001${d}`), false);
+
+  assert.equal(isValidGbNhs('1111111111'), false);
+  assert.equal(isValidGbNhs('999000001'), false);
+  assert.equal(isValidGbNhs('999 000-0018'), false);
+  assert.equal(isValidGbNhs(9990000018), false);
+
+  const found = scanText('NHS number: 999 000 0018, typo 999 000 0019, or 999-000-0018');
+  assert.deepEqual(found.map((m) => [m.id, m.value]), [['gb-nhs', '999 000 0018'], ['gb-nhs', '999-000-0018']]);
+
+  // Ungrouped digits are only reported after "NHS".
+  assert.deepEqual(gbNhsValidator.detect('nhs no. 9990000018').map((m) => m.value), ['9990000018']);
+  assert.deepEqual(gbNhsValidator.detect('order 9990000018'), []);
+
+  // The same digits inside a longer number are not an NHS Number.
+  for (const text of ['NHS 99900000180', '+1 999 000 0018', '4 999 000 0018', '999 000 0018 4123', '1-999-000-0018', 'A999-000-0018', 'NHS A9990000018']) {
+    assert.deepEqual(gbNhsValidator.detect(text), [], text);
   }
 });
