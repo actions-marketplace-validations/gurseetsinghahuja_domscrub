@@ -1,6 +1,6 @@
 {
   "name": "domscrub",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Zero-OCR offline DOM coordinate PII redactor, mathematical national-ID and secret checksum validators, HAR sanitizer, lossless binary EXIF GPS stripper, and Playwright safeScreenshot helper.",
   "type": "module",
   "main": "./src/index.mjs",
@@ -64,6 +64,8 @@
     "nir",
     "insee",
     "cpf",
+    "mynumber",
+    "nhs",
     "playwright",
     "security",
     "gdpr",

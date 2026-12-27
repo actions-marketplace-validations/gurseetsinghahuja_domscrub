@@ -305,6 +305,80 @@
   }
 
   /**
+   * French NIR / INSEE Social Security Number (15 chars, MOD-97 including Corsica 2A/2B).
+   */
+  function validateFrenchNir(raw) {
+    if (!raw || typeof raw !== 'string') return false;
+    const nir = raw.replace(/\s+/g, '').toUpperCase();
+    if (!/^[12]\d{2}(?:0[1-9]|1[0-2])(?:\d{2}|2[AB])\d{8}$/.test(nir)) return false;
+    const key = Number(nir.slice(13));
+    if (key < 1 || key > 97) return false;
+    const base = nir.slice(0, 13).replace('2A', '19').replace('2B', '18');
+    return 97 - (Number(base) % 97) === key;
+  }
+
+  /**
+   * Brazilian CPF 11-digit Double MOD-11 validator.
+   */
+  function validateBrazilianCpf(raw) {
+    if (!raw || typeof raw !== 'string') return false;
+    const trimmed = raw.trim();
+    if (!/^(?:\d{11}|\d{3}\.\d{3}\.\d{3}-\d{2})$/.test(trimmed)) return false;
+    const digits = trimmed.replace(/[.-]/g, '');
+    if (hasAllIdenticalChars(digits)) return false;
+    const calcCheck = (len) => {
+      let sum = 0;
+      for (let i = 0; i < len; i++) {
+        sum += (digits.charCodeAt(i) - 48) * (len + 1 - i);
+      }
+      const rem = (sum * 10) % 11;
+      return rem === 10 ? 0 : rem;
+    };
+    return (
+      calcCheck(9) === digits.charCodeAt(9) - 48 &&
+      calcCheck(10) === digits.charCodeAt(10) - 48
+    );
+  }
+
+  const JP_MYNUMBER_WEIGHTS = Object.freeze([6, 5, 4, 3, 2, 7, 6, 5, 4, 3, 2]);
+
+  /**
+   * Japanese MyNumber 12-digit Cabinet Office Weighted MOD-11 validator.
+   */
+  function validateJapaneseMyNumber(raw) {
+    if (!raw || typeof raw !== 'string') return false;
+    const trimmed = raw.trim();
+    if (!/^(?:\d{12}|\d{4} \d{4} \d{4}|\d{4}-\d{4}-\d{4})$/.test(trimmed)) return false;
+    const digits = trimmed.replace(/[\s-]+/g, '');
+    if (hasAllIdenticalChars(digits)) return false;
+    let sum = 0;
+    for (let i = 0; i < 11; i++) {
+      sum += (digits.charCodeAt(i) - 48) * JP_MYNUMBER_WEIGHTS[i];
+    }
+    const rem = sum % 11;
+    const expected = rem <= 1 ? 0 : 11 - rem;
+    return digits.charCodeAt(11) - 48 === expected;
+  }
+
+  /**
+   * UK NHS Number 10-digit NHS Digital Weighted (10..2) MOD-11 validator.
+   */
+  function validateUkNhsNumber(raw) {
+    if (!raw || typeof raw !== 'string') return false;
+    const trimmed = raw.trim();
+    if (!/^(?:\d{10}|\d{3} \d{3} \d{4}|\d{3}-\d{3}-\d{4})$/.test(trimmed)) return false;
+    const digits = trimmed.replace(/[\s-]+/g, '');
+    if (hasAllIdenticalChars(digits)) return false;
+    let sum = 0;
+    for (let i = 0; i < 9; i++) {
+      sum += (digits.charCodeAt(i) - 48) * (10 - i);
+    }
+    const check = 11 - (sum % 11);
+    if (check === 10) return false;
+    return digits.charCodeAt(9) - 48 === (check === 11 ? 0 : check);
+  }
+
+  /**
    * JSON Web Token (JWT) structural + base64url JSON header validator.
    */
   function validateJwt(raw) {
@@ -518,6 +592,50 @@
           pushCandidate(dm.index, dm.index + dm[0].length, dm[0], 'nationalId', 'de_steuer_id', 'German Steuer-ID', 86);
         }
       }
+
+      // French NIR / INSEE (15 chars, MOD-97 including Corsica 2A/2B)
+      const frNirRx =
+        /(?<![0-9A-Za-z]|\d[ -])(?:[12]\d{2}(?:0[1-9]|1[0-2])(?:\d{2}|2[AB])\d{8}|[12] \d{2} (?:0[1-9]|1[0-2]) (?:\d{2}|2[AB]) \d{3} \d{3} \d{2})(?![0-9A-Za-z]|[ -]\d)/gi;
+      let fnm;
+      while ((fnm = frNirRx.exec(text)) !== null) {
+        if (overlapsClaimedSpan(fnm.index, fnm.index + fnm[0].length)) continue;
+        if (validateFrenchNir(fnm[0])) {
+          pushCandidate(fnm.index, fnm.index + fnm[0].length, fnm[0], 'nationalId', 'fr_nir', 'French NIR', 91);
+        }
+      }
+
+      // Brazilian CPF (11 digits: XXX.XXX.XXX-XX or contiguous 11 digits, Double MOD-11)
+      const cpfRx =
+        /(?<![0-9A-Za-z.\-/]|\d[ -])(?:\d{3}\.\d{3}\.\d{3}-\d{2}|\d{11})(?![0-9A-Za-z]|[.\-/ ]\d)/g;
+      let bpm;
+      while ((bpm = cpfRx.exec(text)) !== null) {
+        if (overlapsClaimedSpan(bpm.index, bpm.index + bpm[0].length)) continue;
+        if (validateBrazilianCpf(bpm[0])) {
+          pushCandidate(bpm.index, bpm.index + bpm[0].length, bpm[0], 'nationalId', 'br_cpf', 'Brazilian CPF', 85);
+        }
+      }
+
+      // Japanese MyNumber (12 digits: XXXX XXXX XXXX, XXXX-XXXX-XXXX, or 12 digits; ranked below Verhoeff Aadhaar)
+      const jpRx =
+        /(?<![0-9A-Za-z-]|\d[ -])\d{4}(?: \d{4} \d{4}|-\d{4}-\d{4}|\d{8})(?![0-9A-Za-z-]|[ -]\d)/g;
+      let jpm;
+      while ((jpm = jpRx.exec(text)) !== null) {
+        if (overlapsClaimedSpan(jpm.index, jpm.index + jpm[0].length)) continue;
+        if (validateJapaneseMyNumber(jpm[0])) {
+          pushCandidate(jpm.index, jpm.index + jpm[0].length, jpm[0], 'nationalId', 'jp_mynumber', 'Japanese MyNumber', 84);
+        }
+      }
+
+      // UK NHS Number (10 digits: NNN NNN NNNN, NNN-NNN-NNNN, or NHS-prefixed 10 digits so Unix timestamps never false-positive)
+      const gbNhsRx =
+        /(?<![A-Za-z0-9+-])(?<!\d[ -])(\d{3} \d{3} \d{4}|\d{3}-\d{3}-\d{4}|(?<=\bNHS\b[^\d\n]{0,20})\d{10})(?![A-Za-z0-9-])(?![ -]\d)/gi;
+      let gbm;
+      while ((gbm = gbNhsRx.exec(text)) !== null) {
+        if (overlapsClaimedSpan(gbm.index, gbm.index + gbm[0].length)) continue;
+        if (validateUkNhsNumber(gbm[1])) {
+          pushCandidate(gbm.index, gbm.index + gbm[0].length, gbm[1], 'nationalId', 'gb_nhs', 'UK NHS Number', 87);
+        }
+      }
     }
 
     // 4. Email addresses (anchored for O(N) linear scan without backtracking)
@@ -572,7 +690,7 @@
     'cc-exp'
   ]);
 
-  const SENSITIVE_FIELD_RX = /\b(?:pass(?:word|wd|code)?|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret|ssn|hetu|aadhaar|personnummer|steuer[_-]?id|iban|cvv|cvc|card[_-]?number)\b/i;
+  const SENSITIVE_FIELD_RX = /\b(?:pass(?:word|wd|code)?|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret|ssn|hetu|aadhaar|personnummer|steuer[_-]?id|nir|insee|cpf|my[_-]?number|nhs(?:[_-]?number)?|iban|cvv|cvc|card[_-]?number)\b/i;
 
   function classifySensitiveInput(el, categories = DEFAULT_CATEGORIES) {
     if (!el || !el.tagName) return null;
@@ -715,6 +833,15 @@
     const overlayPrefix = typeof opts.overlayPrefix === 'string' && opts.overlayPrefix ? opts.overlayPrefix : null;
     const ownElements = opts.ownElements || null;
     const innerScrollEl = opts.innerScrollEl || null;
+    const innerScrollOffsetY =
+      typeof opts.innerScrollOffsetY === 'number' && Number.isFinite(opts.innerScrollOffsetY)
+        ? opts.innerScrollOffsetY
+        : null;
+    const innerScrollClipRect =
+      opts.innerScrollClipRect && typeof opts.innerScrollClipRect === 'object'
+        ? opts.innerScrollClipRect
+        : null;
+    const frameIndex = typeof opts.frameIndex === 'number' && Number.isFinite(opts.frameIndex) ? opts.frameIndex : 0;
 
     const range = typeof doc.createRange === 'function' ? doc.createRange() : null;
     const rawRects = [];
@@ -760,9 +887,22 @@
       let docY = rect.top + scrollY;
 
       if (posCtx.inInnerScroll && innerScrollEl) {
+        if (innerScrollClipRect) {
+          const clipRight = innerScrollClipRect.x + innerScrollClipRect.width;
+          const clipBottom = innerScrollClipRect.y + innerScrollClipRect.height;
+          if (
+            rect.bottom <= innerScrollClipRect.y + 2 ||
+            rect.top >= clipBottom - 2 ||
+            rect.right <= innerScrollClipRect.x + 2 ||
+            rect.left >= clipRight - 2
+          ) {
+            return;
+          }
+        }
         const ir = innerScrollEl.getBoundingClientRect();
+        const effectiveInnerY = innerScrollOffsetY !== null ? innerScrollOffsetY : (innerScrollEl.scrollTop || 0);
         docX = ir.left + (rect.left - ir.left) + (innerScrollEl.scrollLeft || 0);
-        docY = ir.top + (rect.top - ir.top) + (innerScrollEl.scrollTop || 0);
+        docY = ir.top + (rect.top - ir.top) + effectiveInnerY;
       }
 
       rawRects.push({
@@ -774,6 +914,7 @@
         h: rect.height,
         fixedZone: posCtx.fixedZone,
         inInnerScroll: posCtx.inInnerScroll,
+        frameIndex,
         category: meta.category,
         type: meta.type,
         label: meta.label,
@@ -901,7 +1042,7 @@
   /* ======================== 7. Metadata, URL & Filename PII Sanitizers ======================== */
 
   const SENSITIVE_URL_KEY_RX =
-    /^(?:token|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|session[_-]?token|session(?:id|_id)?|api[_-]?key|apikey|key|client[_-]?secret|private[_-]?key|secret|pass(?:word|wd|code)?|pwd|jwt|bearer|sig|signature|auth|code|cvv|cvc|pin|ssn|hetu|aadhaar|iban)$/i;
+    /^(?:token|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|session[_-]?token|session(?:id|_id)?|api[_-]?key|apikey|key|client[_-]?secret|private[_-]?key|secret|pass(?:word|wd|code)?|pwd|jwt|bearer|sig|signature|auth|code|cvv|cvc|pin|ssn|hetu|aadhaar|nir|insee|cpf|my[_-]?number|nhs(?:[_-]?number)?|iban)$/i;
 
   const AUTH_SCHEME_TEXT_RX = /\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/-]+=*/gi;
 
@@ -1231,6 +1372,10 @@
     validateSwedishPersonnummer,
     validateGermanSteuerId,
     validateUsSsn,
+    validateFrenchNir,
+    validateBrazilianCpf,
+    validateJapaneseMyNumber,
+    validateUkNhsNumber,
     validateJwt,
     validateApiKey,
     validateEmail,

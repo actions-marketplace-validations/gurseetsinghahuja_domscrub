@@ -162,8 +162,9 @@ if (fs.existsSync(llmsPath)) {
   );
   assert(
     llms.includes('https://chromewebstore.google.com/detail/ilgbdeeccnhphhoecbmahgcfliopmjfa') &&
+      llms.includes('https://addons.mozilla.org/en-US/firefox/addon/domscrub/') &&
       llms.includes('https://domscrub.com/llms-full.txt'),
-    'llms.txt must link live Chrome Web Store listing and llms-full.txt'
+    'llms.txt must link live Chrome Web Store, Firefox Add-ons, and llms-full.txt'
   );
   assert(!llms.includes('\u2014') && !llms.includes('\u2013'), 'llms.txt contains em or en dash');
   assert(!/(?:^|\s)--(?:\s|$)/m.test(llms), 'llms.txt contains standalone double hyphen');
@@ -178,8 +179,9 @@ if (fs.existsSync(llmsFullPath)) {
     llmsFull.includes('Gurseet Singh') &&
       llmsFull.includes('BSc in Industrial Engineering and Management') &&
       llmsFull.includes('https://chromewebstore.google.com/detail/ilgbdeeccnhphhoecbmahgcfliopmjfa') &&
+      llmsFull.includes('https://addons.mozilla.org/en-US/firefox/addon/domscrub/') &&
       llmsFull.includes('https://github.com/marketplace/actions/domscrub-privacy-leak-guard'),
-    'llms-full.txt must include founder identity, Chrome Web Store URL, and GitHub Marketplace URL'
+    'llms-full.txt must include founder identity, Chrome Web Store URL, Firefox Add-ons URL, and GitHub Marketplace URL'
   );
   assert(!llmsFull.includes('\u2014') && !llmsFull.includes('\u2013'), 'llms-full.txt contains em or en dash');
   assert(!/(?:^|\s)--(?:\s|$)/m.test(llmsFull), 'llms-full.txt contains standalone double hyphen');
@@ -331,6 +333,7 @@ for (const htmlPath of htmlFiles) {
       html.includes('animation-timeline:view()') &&
       html.includes('class="footer-socials"') &&
       html.includes('https://chromewebstore.google.com/detail/ilgbdeeccnhphhoecbmahgcfliopmjfa') &&
+      html.includes('https://addons.mozilla.org/en-US/firefox/addon/domscrub/') &&
       html.includes('https://www.linkedin.com/in/gurseet-singh/') &&
       html.includes('https://www.quora.com/profile/Gurseet-Singh-4') &&
       html.includes('https://x.com/SinghGurseets'),
@@ -529,8 +532,9 @@ assert(
   frBrJpScan.matches.some((m) => m.id === 'fr-nir') &&
     frBrJpScan.matches.some((m) => m.id === 'br-cpf') &&
     frBrJpScan.matches.some((m) => m.id === 'jp-mynumber') &&
+    frBrJpScan.matches.some((m) => m.id === 'gb-nhs') &&
     frBrJpScan.nearMisses.some((nm) => nm.id === 'fr-nir'),
-  '[engine] French NIR (MOD-97), Brazilian CPF (double MOD-11), or Japanese MyNumber (weighted MOD-11) validator failed'
+  '[engine] French NIR (MOD-97), Brazilian CPF (double MOD-11), Japanese MyNumber (weighted MOD-11), or UK NHS Number (MOD-11) validator failed'
 );
 
 const secretScan = engineMod.scanTextWithNearMisses(presets.secrets.text);

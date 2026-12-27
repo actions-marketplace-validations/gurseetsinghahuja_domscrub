@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 
 import {
   buildFilename,
@@ -22,16 +23,20 @@ import {
   sanitizeDownloadDir
 } from '../lib/settings.js';
 import {
+  alignSeamStrip,
   computeSafeOutputSize,
   computeStitchPlan,
+  HD_STRIP_MAX_HEIGHT,
   MAX_CANVAS_AREA,
   MAX_CANVAS_DIM,
   pixelateRgbaBuffer
 } from '../lib/stitcher.js';
 import {
+  buildPdfFromImages,
   buildPdfFromJpegs,
   computeFixedPageSlices,
   computeSmartPageSlices,
+  encodeRgbaToFlateRgb,
   escapePdfString,
   estimatePdfPageCount
 } from '../lib/pdf-writer.js';
@@ -42,14 +47,18 @@ import {
   scanTextForPii,
   validateAadhaar,
   validateApiKey,
+  validateBrazilianCpf,
   validateEmail,
   validateFinnishHetu,
+  validateFrenchNir,
   validateGermanSteuerId,
   validateIBAN,
+  validateJapaneseMyNumber,
   validateJwt,
   validateLuhn,
   validatePaymentCard,
   validateSwedishPersonnummer,
+  validateUkNhsNumber,
   validateUsSsn
 } from '../lib/pii-engine.js';
 import {
@@ -72,7 +81,21 @@ let failed = 0;
 
 function test(name, fn) {
   try {
-    fn();
+    const res = fn();
+    if (res && typeof res.then === 'function') {
+      return res.then(
+        () => {
+          passed++;
+          console.log(`  PASS  ${name}`);
+        },
+        (err) => {
+          failed++;
+          console.error(`  FAIL  ${name}`);
+          console.error(err);
+          process.exitCode = 1;
+        }
+      );
+    }
     passed++;
     console.log(`  PASS  ${name}`);
   } catch (err) {
@@ -1619,6 +1642,309 @@ test('37. Phase 4 Daylight-First Royal Cobalt Studio, 3-surface theme sync, @sta
 
   const iconSvg = fs.readFileSync(path.join(ROOT, 'icons', 'icon.svg'), 'utf8');
   assert.ok(/#2563eb/i.test(iconSvg), 'Brand shield icon.svg must use Royal Cobalt palette');
+});
+
+test('38. 12-validator parity: French NIR (MOD-97 + Corsica), Brazilian CPF (Double MOD-11), Japanese MyNumber, and UK NHS Number (Weighted MOD-11)', () => {
+  const vecFrNir = ['1', '85', '12', '75', '123', '456', '88'].join(' ');
+  const vecFrCorsicaBad = ['2', '90', '05', '2A', '123', '456', '28'].join(' ');
+  const vecFrCorsicaValid = ['2', '90', '05', '2A', '123', '456', '29'].join(' ');
+  const vecFrCorsica2B = ['175032B', '00100273'].join('');
+  const vecBrCpf = ['529', '982', '247'].join('.') + '-25';
+  const vecJpMyNum = ['1234', '5678', '9018'].join('-');
+
+  assert.equal(validateFrenchNir(vecFrNir), true);
+  assert.equal(validateFrenchNir(vecFrCorsicaValid), true);
+  assert.equal(validateFrenchNir(vecFrCorsica2B), true);
+  assert.equal(validateFrenchNir(vecFrCorsicaBad), false, 'Wrong Corsica MOD-97 key must fail');
+
+  assert.equal(validateBrazilianCpf(vecBrCpf), true);
+  assert.equal(validateBrazilianCpf('52998224725'), true);
+  assert.equal(validateBrazilianCpf('111.111.111-11'), false, 'Repeated CPF digits must fail');
+  assert.equal(validateBrazilianCpf('529.982.247-24'), false, 'Bad CPF check digit must fail');
+
+  assert.equal(validateJapaneseMyNumber(vecJpMyNum), true);
+  assert.equal(validateJapaneseMyNumber('1234 5678 9018'), true);
+  assert.equal(validateJapaneseMyNumber('1234-5678-9019'), false, 'Bad MyNumber check digit must fail');
+
+  const vecGbNhs = ['999', '000', '0018'].join(' ');
+  const vecGbNhsZero = '1000000060';
+  assert.equal(validateUkNhsNumber(vecGbNhs), true);
+  assert.equal(validateUkNhsNumber(vecGbNhsZero), true);
+  assert.equal(validateUkNhsNumber('1000000010'), false, 'Check digit 10 must be rejected');
+  assert.equal(validateUkNhsNumber('999 000 0019'), false, 'Flipped NHS check digit must fail');
+  assert.deepEqual(scanTextForPii('order 9990000018'), [], 'Ungrouped 10-digit order ID without NHS label must not match');
+
+  const multi = scanTextForPii(
+    `FR ${vecFrNir}, Corsica ${vecFrCorsicaValid}, BR ${vecBrCpf}, JP ${vecJpMyNum}, UK ${vecGbNhs}, NHS: ${vecGbNhsZero}`
+  );
+  assert.deepEqual(
+    multi.map((m) => m.type),
+    ['fr_nir', 'fr_nir', 'br_cpf', 'jp_mynumber', 'gb_nhs', 'gb_nhs']
+  );
+});
+
+test('39. computeStitchPlan clamps stale innerScroll height (zero blank pages), crops edgeInset seams, preserves HD unclampedHeight, and alignSeamStrip locks shifts', () => {
+  assert.equal(MAX_CANVAS_DIM, 24000);
+  assert.equal(MAX_CANVAS_AREA, 96_000_000);
+  assert.equal(HD_STRIP_MAX_HEIGHT, 6000);
+
+  // 1. Stale 50,000px virtualized scrollHeight clamped tightly to actual 2100px coverage
+  const staleFrames = [
+    { scrollX: 0, scrollY: 0, innerWidth: 1400, innerHeight: 800, clientWidth: 1400, clientHeight: 800, bitmapWidth: 1400, bitmapHeight: 800 },
+    { scrollX: 0, scrollY: 700, innerWidth: 1400, innerHeight: 800, clientWidth: 1400, clientHeight: 800, bitmapWidth: 1400, bitmapHeight: 800 },
+    { scrollX: 0, scrollY: 1400, innerWidth: 1400, innerHeight: 800, clientWidth: 1400, clientHeight: 800, bitmapWidth: 1400, bitmapHeight: 800 }
+  ];
+  const clampedPlan = computeStitchPlan(staleFrames, {
+    totalWidth: 1400,
+    totalHeight: 800,
+    innerScroll: { rect: { x: 240, y: 60, width: 880, height: 700 }, scrollHeight: 50000, clientHeight: 700 }
+  });
+  assert.equal(clampedPlan.outHeight, 2200);
+  assert.equal(clampedPlan.effectiveInnerScrollHeight, 2100);
+
+  // 2. edgeInset intermediate seam cropping with zero vertical destination gaps
+  const insetFrames = [
+    { scrollX: 0, scrollY: 0, innerWidth: 1400, innerHeight: 820, clientWidth: 1400, clientHeight: 820, bitmapWidth: 1400, bitmapHeight: 820 },
+    { scrollX: 0, scrollY: 572, innerWidth: 1400, innerHeight: 820, clientWidth: 1400, clientHeight: 820, bitmapWidth: 1400, bitmapHeight: 820 },
+    { scrollX: 0, scrollY: 1144, innerWidth: 1400, innerHeight: 820, clientWidth: 1400, clientHeight: 820, bitmapWidth: 1400, bitmapHeight: 820 },
+    { scrollX: 0, scrollY: 1580, innerWidth: 1400, innerHeight: 820, clientWidth: 1400, clientHeight: 820, bitmapWidth: 1400, bitmapHeight: 820 }
+  ];
+  const insetPlan = computeStitchPlan(insetFrames, {
+    totalWidth: 1400,
+    totalHeight: 820,
+    innerScroll: { rect: { x: 200, y: 50, width: 900, height: 720 }, scrollHeight: 2300, clientHeight: 720, edgeInset: 60 }
+  });
+  const slices = insetPlan.ops.filter((o) => o.kind === 'inner-slice');
+  assert.equal(slices.length, 4);
+  for (const mid of [slices[1], slices[2]]) {
+    assert.ok(mid.sy >= 110 && mid.sy + mid.sh <= 710);
+  }
+  for (let i = 1; i < slices.length; i++) {
+    assert.equal(slices[i].dy, slices[i - 1].dy + slices[i - 1].dh);
+  }
+
+  // 3. unclampedHeight preserves full native 1.5x Retina width
+  const tallFrames = [];
+  for (let y = 0; y < 30000; y += 600) {
+    tallFrames.push({
+      scrollX: 0,
+      scrollY: y,
+      innerWidth: 1920,
+      innerHeight: 900,
+      clientWidth: 1920,
+      clientHeight: 900,
+      bitmapWidth: 2880,
+      bitmapHeight: 1350
+    });
+  }
+  const tallMetrics = {
+    totalWidth: 1920,
+    totalHeight: 900,
+    innerScroll: { rect: { x: 240, y: 50, width: 1360, height: 600 }, scrollHeight: 30000, clientHeight: 600 }
+  };
+  assert.equal(computeStitchPlan(tallFrames, tallMetrics).wasScaled, true);
+  assert.equal(computeStitchPlan(tallFrames, tallMetrics, { unclampedHeight: true }).outWidth, 2880);
+
+  // 4. alignSeamStrip recovers exact +5px and -4px shifts while ignoring uniform backgrounds
+  const sw = 120;
+  const bandH = 18;
+  const maxShift = 12;
+  const searchH = bandH + maxShift * 2;
+  const flatRes = alignSeamStrip(
+    new Uint8ClampedArray(sw * bandH * 4).fill(22),
+    new Uint8ClampedArray(sw * searchH * 4).fill(22),
+    sw,
+    bandH,
+    maxShift
+  );
+  assert.equal(flatRes.matched, false);
+  assert.equal(flatRes.shiftPx, 0);
+
+  const renderRow = (buf, dstY, worldY) => {
+    for (let x = 0; x < sw; x++) {
+      const idx = (dstY * sw + x) * 4;
+      const glyph = ((worldY % 11 >= 2 && worldY % 11 <= 7) && ((x * 7 + worldY * 3) % 13 < 5)) || worldY === 104;
+      buf[idx] = glyph ? 228 : 19;
+      buf[idx + 1] = glyph ? 234 : 21;
+      buf[idx + 2] = glyph ? 242 : 28;
+      buf[idx + 3] = 255;
+    }
+  };
+  const tmpl = new Uint8ClampedArray(sw * bandH * 4);
+  for (let y = 0; y < bandH; y++) renderRow(tmpl, y, 100 + y);
+  for (const trueShift of [5, -4, 0]) {
+    const srch = new Uint8ClampedArray(sw * searchH * 4);
+    for (let sy = 0; sy < searchH; sy++) renderRow(srch, sy, 100 + sy - maxShift - trueShift);
+    const aligned = alignSeamStrip(tmpl, srch, sw, bandH, maxShift);
+    assert.equal(aligned.matched, true);
+    assert.equal(aligned.shiftPx, trueShift);
+  }
+});
+
+test('40. computeSmartPageSlices detects dark-mode 3-pane paragraph gaps and virtualized innerScrollOffsetY maps Auto-PII boxes 1:1', () => {
+  const w = 180;
+  const h = 1000;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const isGap = y >= 476 && y <= 488;
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      let r = 22, g = 24, b = 31;
+      if (x < 30 || x >= 150) {
+        r = 12; g = 14; b = 18;
+      } else if (x === 30 || x === 149) {
+        r = 80; g = 92; b = 112;
+      } else if (!isGap && x % 4 < 2) {
+        r = 226; g = 232; b = 240;
+      }
+      rgba[idx] = r;
+      rgba[idx + 1] = g;
+      rgba[idx + 2] = b;
+      rgba[idx + 3] = 255;
+    }
+  }
+  const slices = computeSmartPageSlices(rgba, w, h, 500);
+  assert.equal(slices.length, 2);
+  assert.ok(slices[0].endY >= 476 && slices[0].endY <= 488, `Expected 3-pane dark break in [476..488], got ${slices[0].endY}`);
+
+  // Virtualized innerScroll where raw scrollTop jumped to 9400 while true anchor visualY is 1240, plus clipped composer exclusion
+  const piiText = { nodeType: 3, nodeValue: `HETU ${VEC_FI_HETU}`, parentElement: null, childNodes: [] };
+  const occludedText = { nodeType: 3, nodeValue: `IBAN ${VEC_FI_IBAN}`, parentElement: null, childNodes: [] };
+  const msgPara = {
+    nodeType: 1,
+    tagName: 'P',
+    childNodes: [piiText],
+    getBoundingClientRect: () => ({ left: 260, top: 200, right: 520, bottom: 220, width: 260, height: 20 })
+  };
+  piiText.parentElement = msgPara;
+  const occludedPara = {
+    nodeType: 1,
+    tagName: 'P',
+    childNodes: [occludedText],
+    getBoundingClientRect: () => ({ left: 260, top: 730, right: 520, bottom: 750, width: 260, height: 20 })
+  };
+  occludedText.parentElement = occludedPara;
+
+  const innerScroller = {
+    nodeType: 1,
+    tagName: 'DIV',
+    scrollTop: 9400, // stale virtualized scrollTop!
+    scrollLeft: 0,
+    childNodes: [msgPara, occludedPara],
+    getBoundingClientRect: () => ({ left: 220, top: 60, right: 1180, bottom: 760, width: 960, height: 700 })
+  };
+  msgPara.parentElement = innerScroller;
+  occludedPara.parentElement = innerScroller;
+  const rootEl = { nodeType: 1, tagName: 'HTML', childNodes: [innerScroller] };
+  innerScroller.parentElement = rootEl;
+
+  let curNode = null;
+  const mockDoc = {
+    nodeType: 9,
+    documentElement: rootEl,
+    defaultView: {
+      scrollX: 0,
+      scrollY: 0,
+      innerHeight: 800,
+      getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1', position: 'static' })
+    },
+    createRange: () => ({
+      setStart(n) { curNode = n; },
+      setEnd() {},
+      getClientRects: () => [
+        curNode === occludedText
+          ? { left: 280, top: 730, right: 440, bottom: 748, width: 160, height: 18 }
+          : { left: 280, top: 200, right: 410, bottom: 218, width: 130, height: 18 }
+      ]
+    })
+  };
+
+  const scan = scanDomForPiiRects(mockDoc, {
+    innerScrollEl: innerScroller,
+    innerScrollOffsetY: 1240,
+    innerScrollClipRect: { x: 220, y: 60, width: 960, height: 640 }, // trimmed bottom composer at y=700
+    frameIndex: 2
+  });
+  assert.equal(scan.items.length, 1, 'Occluded item under trimmed bottom composer must not emit a ghost redaction box');
+  assert.equal(scan.items[0].docY, 60 + (200 - 60) + 1240, 'docY must lock to anchor visualY (1380), not stale scrollTop (9540)');
+  assert.equal(scan.items[0].frameIndex, 2);
+});
+
+await test('41. encodeRgbaToFlateRgb + buildPdfFromImages round-trip lossless PNG-Up Predictor 12 pixels bit-for-bit while scrubbing 12-validator PDF metadata', async () => {
+  assert.equal(DEFAULT_SETTINGS.pdfQuality, 'lossless');
+  const w = 24;
+  const h = 16;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      rgba[idx] = (x * 11 + y * 7) & 0xff;
+      rgba[idx + 1] = (x * 5 + y * 13 + 40) & 0xff;
+      rgba[idx + 2] = (x * 17 + y * 3 + 90) & 0xff;
+      rgba[idx + 3] = 255;
+    }
+  }
+
+  const flateBytes = await encodeRgbaToFlateRgb(rgba, w, h);
+  assert.equal(flateBytes[0], 0x78, 'Must start with RFC 1950 zlib header');
+  const inflated = zlib.inflateSync(flateBytes);
+  const stride = 1 + w * 3;
+  assert.equal(inflated.length, h * stride);
+
+  const recon = new Uint8Array(h * w * 3);
+  for (let y = 0; y < h; y++) {
+    assert.equal(inflated[y * stride], 2);
+    for (let i = 0; i < w * 3; i++) {
+      const up = y === 0 ? 0 : recon[(y - 1) * w * 3 + i];
+      recon[y * w * 3 + i] = (inflated[y * stride + 1 + i] + up) & 0xff;
+    }
+  }
+  for (let p = 0; p < w * h; p++) {
+    assert.equal(recon[p * 3], rgba[p * 4]);
+    assert.equal(recon[p * 3 + 1], rgba[p * 4 + 1]);
+    assert.equal(recon[p * 3 + 2], rgba[p * 4 + 2]);
+  }
+
+  const frNir = ['1', '85', '12', '75', '123', '456', '88'].join(' ');
+  const brCpf = ['529', '982', '247'].join('.') + '-25';
+  const pdfBytes = buildPdfFromImages(
+    [
+      {
+        imageBytes: flateBytes,
+        filter: 'FlateDecode',
+        predictor: 12,
+        imgWidth: w,
+        imgHeight: h,
+        pageWidthPt: 595.28,
+        pageHeightPt: 841.89,
+        drawX: 24,
+        drawY: 40,
+        drawW: 547.28,
+        drawH: 364.85,
+        headerText: `Report ${frNir} | ${brCpf}`
+      }
+    ],
+    { title: `Title ${frNir}`, createdAt: Date.UTC(2026, 11, 25, 12, 0, 0) }
+  );
+
+  const text = Buffer.from(pdfBytes).toString('latin1');
+  assert.ok(text.includes('/Filter /FlateDecode'));
+  assert.ok(text.includes(`/DecodeParms << /Predictor 12 /Colors 3 /BitsPerComponent 8 /Columns ${w} >>`));
+  assert.equal(text.includes('456'), false, 'French NIR must be scrubbed from PDF metadata and header');
+  assert.equal(text.includes('529.982'), false, 'Brazilian CPF must be scrubbed from PDF header');
+});
+
+test('42. Video seam pause/restore, lazy media decoding, and HD strip redaction hooks are wired cleanly', () => {
+  const capSrc = fs.readFileSync(path.join(ROOT, 'content', 'capture.js'), 'utf8');
+  assert.ok(capSrc.includes('pauseActiveVideos'), 'capture.js must pause active HTML5 videos during scroll');
+  assert.ok(capSrc.includes('waitForVisibleMedia'), 'capture.js must wait for visible lazy images and videos');
+  assert.ok(capSrc.includes('analyzeInnerScrollOverlays'), 'capture.js must neutralize scroll-edge masks and trim sidebars');
+  assert.ok(capSrc.includes('measureVisualDeltaFromAnchors'), 'capture.js must track virtualized visual delta via DOM anchors');
+
+  const editorSrc = fs.readFileSync(path.join(ROOT, 'viewer', 'editor.js'), 'utf8');
+  const viewerSrc = fs.readFileSync(path.join(ROOT, 'viewer', 'viewer.js'), 'utf8');
+  assert.ok(editorSrc.includes('renderAnnotationsOnHdSlice'), 'editor.js must bake redactions onto HD PDF slices');
+  assert.ok(viewerSrc.includes('exportHdStripsToPdf'), 'viewer.js must export native HD strips for scaled tall captures');
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed.\n`);

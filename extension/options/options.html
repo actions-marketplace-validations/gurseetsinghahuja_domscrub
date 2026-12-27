@@ -42,7 +42,7 @@
         <a href="#downloads" class="nav-link">Downloads &amp; Clipboard</a>
         <a href="#privacy" class="nav-link">Privacy &amp; About</a>
         <div class="version-note">
-          <div>DOMScrub v1.0.2 (MIT)</div>
+          <div>DOMScrub v1.0.3 (MIT)</div>
           <div>CSP locked: connect-src 'none'</div>
         </div>
       </nav>
@@ -100,7 +100,7 @@
             <label class="row click-row">
               <div class="row-info">
                 <strong>National &amp; Tax IDs</strong>
-                <p>Checksum-verified Finnish HETU, Indian Aadhaar (Verhoeff), Swedish Personnummer, German Steuer-ID, and US SSN.</p>
+                <p>Checksum-verified Finnish HETU, Indian Aadhaar (Verhoeff), Swedish Personnummer, German Steuer-ID, French NIR, Brazilian CPF, Japanese MyNumber, UK NHS Number, and US SSN.</p>
               </div>
               <input id="catNationalId" type="checkbox" class="switch" />
             </label>
@@ -194,6 +194,19 @@
                   <option value="40">Medium (40 pt)</option>
                 </select>
               </div>
+            </div>
+
+            <div class="divider"></div>
+
+            <div class="row">
+              <div class="row-info">
+                <strong>PDF image sharpness</strong>
+                <p>Crisp Lossless uses PNG-predictor Flate compression for razor-sharp text and dark UIs. Compact JPEG creates smaller files.</p>
+              </div>
+              <select id="optPdfQuality" class="select-input" aria-label="Default PDF image sharpness">
+                <option value="lossless">Crisp Lossless (Flate)</option>
+                <option value="compact">Compact JPEG (95%)</option>
+              </select>
             </div>
 
             <div class="divider"></div>

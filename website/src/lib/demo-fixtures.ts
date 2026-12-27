@@ -131,6 +131,7 @@ export function buildPlaygroundPresets(): Record<string, { title: string; text: 
   const frBad = ['1', '85', '05', '75', '116', '234', '21'].join(' ');
   const brValid = ['529.982', '247-25'].join('.');
   const jpValid = ['1234', '5678', '9018'].join('-');
+  const gbNhsValid = ['999', '000', '0018'].join(' ');
   const anthropicKey = joinParts('-', 'sk', 'ant', 'api03', 'DemoKey9876543210abcdefghijklm');
   const ghToken = joinParts('_', 'ghp', 'DemoPatToken1234567890abcdefghij');
   const awsKey = joinParts('', 'AK', 'IA', 'IOSFODNN7EXAMPLE');
@@ -167,13 +168,14 @@ export function buildPlaygroundPresets(): Record<string, { title: string; text: 
       ].join('\n'),
     },
     fr_br_jp: {
-      title: 'French NIR (INSEE), Brazilian CPF & Japanese MyNumber',
+      title: 'French NIR, Brazilian CPF, Japanese MyNumber & UK NHS Number',
       text: [
-        'Community Checksum Validators (Shipped in v1.0.2)',
+        'Community Checksum Validators (Shipped in v1.0.3)',
         `French NIR / INSEE (MOD-97): ${frValid}`,
         `Invalid French NIR Key Rejected: ${frBad}`,
         `Brazilian CPF (Double MOD-11): ${brValid}`,
         `Japanese MyNumber (Weighted MOD-11): ${jpValid}`,
+        `UK NHS Number (Weights 10..2 MOD-11): ${gbNhsValid}`,
       ].join('\n'),
     },
     secrets: {

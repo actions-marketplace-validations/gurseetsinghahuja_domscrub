@@ -3,14 +3,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 
 import {
   MAX_PDF_PAGE_PT,
   PAPER_SIZES,
+  buildPdfFromImages,
   buildPdfFromJpegs,
   canvasToSmartPdf,
   computeFixedPageSlices,
   computeSmartPageSlices,
+  encodeRgbaToFlateRgb,
   escapePdfString,
   estimatePdfPageCount,
   parseJpegDimensions,
@@ -989,6 +992,162 @@ test('21. sanitizePdfMetadataText and sanitizePdfUrl preserve clean URLs, reject
   assert.equal(res.length, adversarial.length);
   assert.ok(elapsedMs < 150, `Expected 200 KB ReDoS scan in < 150ms, took ${elapsedMs.toFixed(1)}ms`);
 });
+
+test('22. encodeRgbaToFlateRgb and buildPdfFromImages round-trip lossless RGB pixels bit-for-bit with PNG Up Predictor 12', async () => {
+  const width = 48;
+  const height = 36;
+  const rgba = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const idx = (y * width + x) * 4;
+      rgba[idx] = (x * 13 + y * 7) & 0xff;
+      rgba[idx + 1] = (x * 5 + y * 19 + 40) & 0xff;
+      rgba[idx + 2] = (220 - ((x * 3 + y * 11) & 0xcf)) & 0xff;
+      rgba[idx + 3] = 255;
+    }
+  }
+
+  const flateBytes = await encodeRgbaToFlateRgb(rgba, width, height);
+  const inflated = zlib.inflateSync(flateBytes);
+  const stride = width * 3 + 1;
+  assert.equal(inflated.length, height * stride);
+
+  const reconPrev = new Uint8Array(width * 3);
+  for (let y = 0; y < height; y += 1) {
+    const rowStart = y * stride;
+    assert.equal(inflated[rowStart], 2, 'Every scanline must carry PNG Up filter byte 2');
+    for (let i = 0; i < width * 3; i += 1) {
+      const cur = (inflated[rowStart + 1 + i] + (y === 0 ? 0 : reconPrev[i])) & 0xff;
+      reconPrev[i] = cur;
+      const px = Math.floor(i / 3);
+      const ch = i % 3;
+      assert.equal(cur, rgba[(y * width + px) * 4 + ch]);
+    }
+  }
+
+  const pdfBytes = buildPdfFromImages(
+    [
+      {
+        imageBytes: flateBytes,
+        filter: 'FlateDecode',
+        predictor: 12,
+        imgWidth: width,
+        imgHeight: height
+      }
+    ],
+    { paper: 'a4', title: 'Lossless Flate Verification' }
+  );
+  assertPdfBinaryIntegrity(pdfBytes, 1);
+  const raw = bytesToLatin1(pdfBytes);
+  assert.ok(raw.includes('/Filter /FlateDecode'));
+  assert.ok(raw.includes(`/DecodeParms << /Predictor 12 /Colors 3 /BitsPerComponent 8 /Columns ${width} >>`));
+});
+
+test('23. computeSmartPageSlices finds paragraph gaps on 3-pane dark-mode layouts with vertical sidebar borders and scrubs 12-validator IDs', async () => {
+  const width = 320;
+  const height = 1100;
+  const rgba = new Uint8Array(width * height * 4);
+
+  // Paint 3-pane dark-mode workspace (left sidebar rgb(17,22,33), 1px border, center dark editor rgb(11,15,25), 1px border, right inspector rgb(28,35,49))
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const idx = (y * width + x) * 4;
+      let r = 11;
+      let g = 15;
+      let b = 25;
+      if (x < 64) {
+        r = 17; g = 22; b = 33;
+      } else if (x === 64 || x === 250) {
+        r = 75; g = 88; b = 112;
+      } else if (x > 250) {
+        r = 28; g = 35; b = 49;
+      }
+      rgba[idx] = r;
+      rgba[idx + 1] = g;
+      rgba[idx + 2] = b;
+      rgba[idx + 3] = 255;
+    }
+  }
+
+  // Paint bright syntax-highlighted text bands in the center pane straddling y=500 (rows 488..515), leaving clean 3-pane dark gap at 468..486!
+  const paintCenterText = (y0, y1) => {
+    for (let y = y0; y <= y1; y += 1) {
+      for (let x = 80; x < 210; x += 1) {
+        const idx = (y * width + x) * 4;
+        if (x % 4 < 2) {
+          rgba[idx] = 232;
+          rgba[idx + 1] = 240;
+          rgba[idx + 2] = 252;
+        }
+      }
+    }
+  };
+  paintCenterText(435, 466);
+  paintCenterText(488, 520);
+
+  const slices = computeSmartPageSlices({
+    width,
+    height,
+    targetSliceHeight: 500,
+    searchWindowRatio: 0.12,
+    rgba
+  });
+
+  assert.equal(slices.length, 3);
+  assert.ok(
+    slices[0].endY >= 467 && slices[0].endY <= 487,
+    `Expected 3-pane dark-mode smart break inside clean gap [467..487], got ${slices[0].endY}`
+  );
+
+  // Also verify canvasToSmartPdf with { compression: 'lossless' } and 12-validator metadata scrubbing (FR NIR, BR CPF, JP MyNumber, GB NHS)
+  const frNir = ['1', '85', '12', '75', '123', '456', '88'].join(' ');
+  const brCpf = ['529', '982', '247'].join('.') + '-25';
+  const jpMyNum = ['1234', '5678', '9018'].join('-');
+  const gbNhs = ['999', '000', '0018'].join(' ');
+  const scrubbedMeta = sanitizePdfMetadataText(`NIR ${frNir} | CPF ${brCpf} | MyNumber ${jpMyNum} | NHS ${gbNhs}`);
+  assert.equal(scrubbedMeta.includes('456'), false);
+  assert.equal(scrubbedMeta.includes('529.982'), false);
+  assert.equal(scrubbedMeta.includes('9018'), false);
+  assert.equal(scrubbedMeta.includes('0018'), false);
+
+  const mockLosslessCanvas = {
+    width: 120,
+    height: 180,
+    getContext() {
+      return {
+        getImageData(_sx, _sy, sw, sh) {
+          return { data: new Uint8ClampedArray(sw * sh * 4).fill(255), width: sw, height: sh };
+        }
+      };
+    }
+  };
+  const createLosslessScratch = (w, h) => ({
+    width: w,
+    height: h,
+    getContext() {
+      return {
+        fillStyle: '#ffffff',
+        fillRect() {},
+        drawImage() {},
+        getImageData(_sx, _sy, sw, sh) {
+          return { data: new Uint8ClampedArray(sw * sh * 4).fill(240), width: sw, height: sh };
+        }
+      };
+    }
+  });
+
+  const losslessPdf = await canvasToSmartPdf(mockLosslessCanvas, {
+    paper: 'a4',
+    compression: 'lossless',
+    createCanvas: createLosslessScratch,
+    title: `Audit ${frNir}`
+  });
+  assertPdfBinaryIntegrity(losslessPdf, 1);
+  const rawLossless = bytesToLatin1(losslessPdf);
+  assert.ok(rawLossless.includes('/Filter /FlateDecode'));
+  assert.equal(rawLossless.includes('456'), false);
+});
+
 
 
 

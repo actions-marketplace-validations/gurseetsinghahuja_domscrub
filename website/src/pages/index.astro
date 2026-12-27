@@ -24,7 +24,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <div class="metric-lbl">Outbound CSP connect-src 'none'</div>
       </div>
       <div class="metric-tile">
-        <div class="metric-val">11</div>
+        <div class="metric-val">12</div>
         <div class="metric-lbl">Checksum &amp; Secret Validators</div>
       </div>
       <div class="metric-tile">
@@ -46,6 +46,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     <div class="hero-actions">
       <a href="https://chromewebstore.google.com/detail/ilgbdeeccnhphhoecbmahgcfliopmjfa" class="btn btn-primary" rel="noopener noreferrer">Add to Chrome (Free, 0 Tracking)</a>
+      <a href="https://addons.mozilla.org/en-US/firefox/addon/domscrub/" class="btn btn-primary" rel="noopener noreferrer">Add to Firefox (AMO)</a>
       <a href="/playground/" class="btn btn-secondary">Open Checksum &amp; PDF Sandbox</a>
       <a href="/har-scrubber/" class="btn btn-secondary">Sanitize .HAR File Offline</a>
       <a href="/exif-stripper/" class="btn btn-secondary">Strip EXIF GPS Metadata</a>
@@ -82,7 +83,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     <div class="toggle-group" style="margin-bottom: 1rem;" role="group" aria-label="Redaction categories">
       <label class="check-pill">
         <input type="checkbox" value="national-id" class="demo-cat-cb" checked />
-        National IDs (HETU / Aadhaar / SSN)
+        National IDs (9 Countries: HETU / NIR / Aadhaar / NHS / SSN)
       </label>
       <label class="check-pill">
         <input type="checkbox" value="financial" class="demo-cat-cb" checked />

@@ -220,6 +220,20 @@ export function verifyJpMyNumber(raw: string): boolean {
   return digits.charCodeAt(11) - 48 === expected;
 }
 
+export function verifyGbNhs(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!/^(?:\d{10}|\d{3} \d{3} \d{4}|\d{3}-\d{3}-\d{4})$/.test(trimmed)) return false;
+  const digits = trimmed.replace(/[ -]/g, '');
+  if (/^(\d)\1+$/.test(digits)) return false;
+  let sum = 0;
+  for (let i = 0; i < 9; i++) {
+    sum += (digits.charCodeAt(i) - 48) * (10 - i);
+  }
+  const check = 11 - (sum % 11);
+  if (check === 10) return false;
+  return digits.charCodeAt(9) - 48 === (check === 11 ? 0 : check);
+}
+
 export function scanTextWithNearMisses(text: string, options: ScanOptions = {}): ScanResult {
   const rawMatches: PiiMatch[] = [];
   const nearMisses: NearMiss[] = [];
@@ -550,6 +564,39 @@ export function scanTextWithNearMisses(text: string, options: ScanOptions = {}):
           id: 'de-steuerid',
           label: '11-Digit Candidate',
           reason: 'Failed ISO 7064 Mod 11, 10 or digit-frequency rule',
+        });
+      }
+    }
+  }
+
+  if (allow('national-id', 'gb-nhs')) {
+    const nhsRe =
+      /(?<![A-Za-z0-9+-])(?<!\d[ -])(\d{3} \d{3} \d{4}|\d{3}-\d{3}-\d{4}|(?<=\bNHS\b[^\d\n]{0,20})\d{10})(?![A-Za-z0-9-])(?![ -]\d)/gi;
+    let m: RegExpExecArray | null;
+    while ((m = nhsRe.exec(text)) !== null) {
+      const candidate = m[1];
+      const spanStart = m.index;
+      const spanEnd = m.index + candidate.length;
+      if (overlapsClaimed(spanStart, spanEnd)) continue;
+      if (verifyGbNhs(candidate)) {
+        claimSpan(spanStart, spanEnd);
+        rawMatches.push({
+          start: spanStart,
+          end: spanEnd,
+          value: candidate,
+          id: 'gb-nhs',
+          label: 'UK NHS Number',
+          category: 'national-id',
+          country: 'GB',
+          checksumFormula: 'NHS Digital weights 10..2 MOD-11',
+        });
+      } else if (candidate.includes(' ')) {
+        claimSpan(spanStart, spanEnd);
+        nearMisses.push({
+          value: candidate,
+          id: 'gb-nhs',
+          label: 'UK NHS Candidate',
+          reason: 'Failed NHS Digital weights 10..2 MOD-11 check digit',
         });
       }
     }

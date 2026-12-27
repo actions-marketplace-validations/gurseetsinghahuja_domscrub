@@ -148,13 +148,13 @@ test('captures billing summary with zero leaked IBANs or tokens', async (&#123; 
   PAPER_SIZES,
 &#125; from 'smart-canvas-pdf';
 
-// One-call browser export from any HTMLCanvasElement or OffscreenCanvas
+// One-call browser export (supports compression: 'lossless' FlateDecode or 'jpeg')
 const pdfBytes = await canvasToSmartPdf(stitchedCanvas, &#123;
   paper: 'a4',
   orientation: 'portrait',
+  compression: 'lossless',
   title: 'Sanitized Customer Audit Report',
   url: 'https://app.example.internal/audit',
-  jpegQuality: 0.92,
 &#125;);</code></pre>
   </section>
 
@@ -259,10 +259,10 @@ jobs:
             <td><span class="badge badge-emerald">Shipped in v1.0.2</span></td>
           </tr>
           <tr>
-            <td>France, Brazil, Japan</td>
-            <td>NIR (INSEE), CPF, MyNumber</td>
+            <td>France, Brazil, Japan &amp; UK</td>
+            <td>NIR (INSEE), CPF, MyNumber, NHS Number</td>
             <td>MOD-97 key, Double MOD-11, Weighted MOD-11</td>
-            <td><span class="badge badge-emerald">Shipped in v1.0.2</span></td>
+            <td><span class="badge badge-emerald">Shipped in v1.0.3</span></td>
           </tr>
           <tr>
             <td>India, United States, Global</td>
@@ -283,8 +283,8 @@ jobs:
             <td><span class="badge badge-cyan">Good First PR</span></td>
           </tr>
           <tr>
-            <td>Canada, UK &amp; Australia</td>
-            <td>SIN, NHS Number, TFN</td>
+            <td>Canada &amp; Australia</td>
+            <td>SIN, TFN</td>
             <td>Luhn-9 &amp; Weighted MOD-11</td>
             <td><span class="badge badge-cyan">Good First PR</span></td>
           </tr>

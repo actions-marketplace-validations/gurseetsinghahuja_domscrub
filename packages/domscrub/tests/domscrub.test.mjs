@@ -765,10 +765,15 @@ test('16. safeScreenshot masks live DOM PII before Playwright screenshot and rem
   }
 });
 
-test('17. CLI executes --help, scan, har, and exif end-to-end with --json output', () => {
+test('17. CLI executes --help, --version, scan, har, and exif end-to-end with --json output', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'domscrub-cli-'));
   try {
+    const pkgJson = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    const verOut = execFileSync(process.execPath, [CLI_PATH, '--version'], { encoding: 'utf8' }).trim();
+    assert.equal(verOut, pkgJson.version, 'CLI --version must match package.json version');
+
     const helpOut = execFileSync(process.execPath, [CLI_PATH, '--help'], { encoding: 'utf8' });
+    assert.ok(helpOut.includes(`domscrub v${pkgJson.version}`));
     assert.ok(helpOut.includes('domscrub har'));
     assert.ok(helpOut.includes('domscrub exif'));
     assert.ok(helpOut.includes('domscrub scan'));

@@ -9,7 +9,8 @@
 - License: MIT License (100% free, non-commercial open source, zero runtime dependencies)
 - Canonical Website: https://domscrub.com/
 - Source Repository: https://github.com/gurseetsinghahuja/domscrub
-- Chrome Web Store Extension (Published, v1.0.2): https://chromewebstore.google.com/detail/ilgbdeeccnhphhoecbmahgcfliopmjfa (Extension ID: ilgbdeeccnhphhoecbmahgcfliopmjfa)
+- Chrome Web Store Extension (Published, v1.0.3): https://chromewebstore.google.com/detail/ilgbdeeccnhphhoecbmahgcfliopmjfa (Extension ID: ilgbdeeccnhphhoecbmahgcfliopmjfa)
+- Mozilla Firefox Add-ons Extension (Published, v1.0.3): https://addons.mozilla.org/en-US/firefox/addon/domscrub/ (Gecko ID: domscrub@domscrub.com)
 - GitHub Actions Marketplace (Published, v1.0.3): https://github.com/marketplace/actions/domscrub-privacy-leak-guard
 - npm SDK & CLI (SLSA v1 OIDC Provenance): https://www.npmjs.com/package/domscrub
 - npm Smart PDF Engine (SLSA v1 OIDC Provenance): https://www.npmjs.com/package/smart-canvas-pdf
@@ -28,12 +29,12 @@
 2. Mathematical Check-Digit Validators (Low False Positives):
    - Bank IBANs: ISO 13616 MOD-97 check-digit verification
    - Payment Cards: Luhn MOD-10 verification
-   - National & Tax Identifiers: Finnish HETU (MOD-31), French NIR / INSEE (MOD-97 including Corsica 2A/2B), Indian Aadhaar (Verhoeff D5 dihedral group), German Steuer-ID (ISO/IEC 7064 Mod 11,10), Swedish Personnummer (Luhn), Brazilian CPF (double MOD-11), Japanese MyNumber (Cabinet Office weighted MOD-11), and US SSN structural rules
+   - National & Tax Identifiers: Finnish HETU (MOD-31), French NIR / INSEE (MOD-97 including Corsica 2A/2B), Indian Aadhaar (Verhoeff D5 dihedral group), German Steuer-ID (ISO/IEC 7064 Mod 11,10), Swedish Personnummer (Luhn), Brazilian CPF (double MOD-11), Japanese MyNumber (Cabinet Office weighted MOD-11), UK NHS Number (NHS Digital weights 10..2 MOD-11), and US SSN structural rules
    - Developer Credentials: Signed JSON Web Tokens, Bearer headers, private PEM blocks, cloud API tokens, email addresses, and password inputs
 3. Irreversible Pixelation & Solid Blackout:
    Quantizes underlying RGBA blocks or writes solid opaque blackout rectangles directly into the exported PNG, JPEG, WebP, clipboard bitmap, or PDF stream so redacted regions cannot be reversed by deconvolution or Depix attacks.
 4. Whitespace-Aware Multi-Page PDF 1.4 Engine (`smart-canvas-pdf`):
-   Computes horizontal pixel-row luminance variance across candidate A4, US Letter, or US Legal page-break zones and snaps page splits into natural whitespace gutters so lines of text are never sliced horizontally.
+   Computes horizontal pixel-row luminance variance and trimmed neighbor deltas across candidate A4, US Letter, or US Legal page-break zones (including 3-pane dark-mode layouts) with lossless `/FlateDecode` (`Predictor 12`) or JPEG compression so lines of text are never sliced horizontally.
 5. Offline `.har` Sanitizer & Lossless Binary EXIF GPS Stripper:
    - Scrubs `Cookie`, `Set-Cookie`, `Authorization`, `X-API-Key`, query tokens, WebSocket frames, and Base64-encoded JSON credentials from HTTP Archive (`.har`) files.
    - Parses raw `Uint8Array` JPEG `APP1` TIFF IFDs and PNG `eXIf`/`tEXt`/`iTXt` chunks to strip `0x8825` GPSInfo location metadata losslessly without re-encoding image pixels.

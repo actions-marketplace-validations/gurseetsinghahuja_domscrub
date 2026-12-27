@@ -91,7 +91,7 @@ const articleSchema = {
           Download the verifiable release archive from GitHub Releases or clone the MIT monorepo directly so you can audit every readable JavaScript module locally before loading it into your browser profile.
         </p>
         <ol style="color: var(--text-secondary); font-size: 1rem; padding-left: 1.25rem; line-height: 1.65;">
-          <li>Download and extract <code>domscrub-chromium-v1.0.2.zip</code> (or clone the repository and locate the <code>extension/</code> folder).</li>
+          <li>Download and extract <code>domscrub-chromium-v1.0.3.zip</code> (or clone the repository and locate the <code>extension/</code> folder).</li>
           <li>Navigate to <code>chrome://extensions</code> in your address bar.</li>
           <li>Enable the <strong>Developer mode</strong> switch in the top-right corner.</li>
           <li>Click <strong>Load unpacked</strong> and select the extracted archive directory (or <code>extension/</code> when loading from Git).</li>
@@ -126,7 +126,10 @@ const articleSchema = {
         <div class="card-meta-line"><span>Gecko Manifest V3</span></div>
         <h3>Mozilla Firefox &amp; LibreWolf</h3>
         <p>
-          Our packaging script generates a dedicated Firefox MV3 bundle declaring <code>browser_specific_settings.gecko</code> without service-worker incompatibilities. Load the Firefox build via <code>about:debugging#/runtime/this-firefox</code> for local testing or install the signed add-on archive.
+          DOMScrub is officially published on Mozilla Firefox Add-ons with native Gecko MV3 support (<code>browser_specific_settings.gecko</code> and <code>data_collection_permissions: none</code>). You can install the signed add-on in one click or load <code>extension/dist/firefox</code> via <code>about:debugging#/runtime/this-firefox</code>.
+        </p>
+        <p style="margin-top: 0.85rem;">
+          <a href="https://addons.mozilla.org/en-US/firefox/addon/domscrub/" class="btn btn-primary btn-sm" rel="noopener noreferrer">Install from Firefox Add-ons</a>
         </p>
       </article>
     </div>

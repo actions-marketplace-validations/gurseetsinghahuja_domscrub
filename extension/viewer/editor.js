@@ -336,6 +336,70 @@ export class ScreenshotEditor {
     return out;
   }
 
+  /**
+   * Irreversibly bake active Auto-PII redactions and Studio vector annotations onto a full-resolution
+   * HD strip slice canvas during exportHdStripsToPdf so multi-page HD PDFs stay both razor-sharp and 100% scrubbed.
+   */
+  renderAnnotationsOnHdSlice(ctx, sliceRectHd, nativeWidth, nativeHeight) {
+    if (!this.annotations || this.annotations.length === 0) return;
+    const scaleX = nativeWidth / Math.max(1, this.imgW);
+    const scaleY = nativeHeight / Math.max(1, this.imgH);
+    const scaleAvg = (scaleX + scaleY) / 2;
+    const canvasW = sliceRectHd.width;
+    const canvasH = sliceRectHd.height;
+
+    // Pass 1: Irreversible Redactions in native HD pixel coordinates
+    for (const item of this.annotations) {
+      if (item.type !== 'redact') continue;
+      const r = this._normalizeRect({ x: item.x, y: item.y, width: item.w, height: item.h });
+      if (r.width < 2 || r.height < 2) continue;
+
+      const hdX = r.x * scaleX;
+      const hdY = r.y * scaleY;
+      const hdW = r.width * scaleX;
+      const hdH = r.height * scaleY;
+
+      const bx1 = clamp(Math.floor(hdX - sliceRectHd.x), 0, canvasW);
+      const by1 = clamp(Math.floor(hdY - sliceRectHd.y), 0, canvasH);
+      const bx2 = clamp(Math.ceil(hdX + hdW - sliceRectHd.x), 0, canvasW);
+      const by2 = clamp(Math.ceil(hdY + hdH - sliceRectHd.y), 0, canvasH);
+      const bw = bx2 - bx1;
+      const bh = by2 - by1;
+      if (bw < 1 || bh < 1) continue;
+
+      if (item.mode === 'blackout') {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.fillStyle = '#090d16';
+        ctx.fillRect(bx1, by1, bw, bh);
+        ctx.restore();
+      } else {
+        const minBlock = Math.max(6, Math.ceil(6 * scaleAvg));
+        const targetBlock = Math.max(minBlock, Math.round(Math.min(hdW, hdH) / 3));
+        const imgData = ctx.getImageData(bx1, by1, bw, bh);
+        pixelateRgbaBuffer(imgData.data, bw, bh, targetBlock);
+        ctx.putImageData(imgData, bx1, by1);
+      }
+    }
+
+    // Pass 2 & 3: Crisp vector highlights, boxes, arrows, freehand pen, text labels, and step badges
+    ctx.save();
+    ctx.translate(-sliceRectHd.x, -sliceRectHd.y);
+    ctx.scale(scaleX, scaleY);
+
+    for (const item of this.annotations) {
+      if (item.type === 'highlight') {
+        this._drawHighlight(ctx, item);
+      }
+    }
+    for (const item of this.annotations) {
+      if (item.type === 'redact' || item.type === 'highlight') continue;
+      this._drawAnnotation(ctx, item);
+    }
+
+    ctx.restore();
+  }
+
   render() {
     if (!this.sourceImage) return;
     const region = this.getActiveRegion();

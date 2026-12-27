@@ -11,7 +11,7 @@ import {
   scrubHarContent,
   stripImageMetadata
 } from '../lib/file-scrubber.js';
-import { estimatePdfPageCount, exportCanvasToPdf } from '../lib/pdf-writer.js';
+import { estimatePdfPageCount, exportCanvasToPdf, exportHdStripsToPdf } from '../lib/pdf-writer.js';
 import {
   fitDimensionsToPixelLimit,
   joinDownloadPath,
@@ -134,6 +134,7 @@ const pdfPaginatedFields = document.getElementById('pdfPaginatedFields');
 const pdfOrientation = document.getElementById('pdfOrientation');
 const pdfMargin = document.getElementById('pdfMargin');
 const pdfSmartBreaks = document.getElementById('pdfSmartBreaks');
+const pdfQuality = document.getElementById('pdfQuality');
 const pdfHeaderFooter = document.getElementById('pdfHeaderFooter');
 const pdfEstimateText = document.getElementById('pdfEstimateText');
 
@@ -204,6 +205,7 @@ function applySettingsToUi(s) {
   pdfOrientation.value = s.pdfOrientation || 'portrait';
   pdfMargin.value = String(s.pdfMarginPt ?? 24);
   pdfSmartBreaks.checked = s.pdfSmartBreaks !== false;
+  if (pdfQuality) pdfQuality.value = s.pdfQuality || 'lossless';
   pdfHeaderFooter.checked = s.pdfHeaderFooter !== false;
 }
 
@@ -446,7 +448,9 @@ async function loadCaptureById(id) {
   syncAutoPiiUi();
 
   const activeAutoCount = editor.getActiveAutoPiiIds().size;
-  if (rec.wasScaled) {
+  if (rec.wasScaled && Array.isArray(rec.hdStrips) && rec.hdStrips.length > 0) {
+    showToast('Tall capture ready: preview scaled for canvas limits; paginated PDF exports at full native HD.');
+  } else if (rec.wasScaled) {
     showToast('Ultra-tall page scaled smoothly to fit browser canvas limits.');
   } else if (activeAutoCount > 0) {
     showToast(`Auto-Scrubbed ${activeAutoCount} PII item${activeAutoCount === 1 ? '' : 's'} offline.`);
@@ -579,6 +583,30 @@ function fitToWidth() {
 
 /* ======================== Editor State Sync ======================== */
 
+function hasActiveHdStrips() {
+  return Boolean(
+    currentRecord &&
+      Array.isArray(currentRecord.hdStrips) &&
+      currentRecord.hdStrips.length > 0 &&
+      currentRecord.nativeWidth > currentRecord.width
+  );
+}
+
+function getEffectivePdfDimensions() {
+  const baseDims = editor.getExportDimensions();
+  if (!baseDims.width || !baseDims.height) return { width: 0, height: 0, hd: false };
+  if (hasActiveHdStrips() && selectedPdfLayout !== 'continuous' && !chkFrame.checked) {
+    const scaleX = currentRecord.nativeWidth / Math.max(1, currentRecord.width);
+    const scaleY = currentRecord.nativeHeight / Math.max(1, currentRecord.height);
+    return {
+      width: Math.round(baseDims.width * scaleX),
+      height: Math.round(baseDims.height * scaleY),
+      hd: true
+    };
+  }
+  return { ...baseDims, hd: false };
+}
+
 function handleEditorChange(state) {
   for (const btn of toolBtns) {
     btn.classList.toggle('active', btn.dataset.tool === state.tool);
@@ -596,7 +624,11 @@ function handleEditorChange(state) {
 
   if (state.exportDims.width > 0) {
     const suffix = state.hasCrop ? ' (cropped)' : '';
-    metaDims.textContent = `${state.exportDims.width} x ${state.exportDims.height} px${suffix}`;
+    const hdTag =
+      hasActiveHdStrips() && !state.hasCrop
+        ? ` | HD PDF ${currentRecord.nativeWidth} x ${currentRecord.nativeHeight} px`
+        : '';
+    metaDims.textContent = `${state.exportDims.width} x ${state.exportDims.height} px${suffix}${hdTag}`;
   }
   zoomLabel.textContent = `${Math.round(state.zoom * 100)}%`;
 
@@ -1096,7 +1128,7 @@ document.addEventListener('click', (e) => {
 /* ======================== PDF Export Modal ======================== */
 
 function updatePdfEstimate() {
-  const dims = editor.getExportDimensions();
+  const dims = getEffectivePdfDimensions();
   if (!dims.width || !dims.height) return;
 
   const isContinuous = selectedPdfLayout === 'continuous';
@@ -1115,7 +1147,8 @@ function updatePdfEstimate() {
   });
   const labelMap = { a4: 'A4', letter: 'US Letter', legal: 'US Legal' };
   const label = labelMap[selectedPdfLayout] || 'A4';
-  pdfEstimateText.textContent = `Estimated output: ${count} ${label} page${count === 1 ? '' : 's'} (${pdfOrientation.value})`;
+  const hdBadge = dims.hd ? ', Native HD' : '';
+  pdfEstimateText.textContent = `Estimated output: ${count} ${label} page${count === 1 ? '' : 's'} (${pdfOrientation.value}${hdBadge})`;
 }
 
 function openPdfModal() {
@@ -1156,6 +1189,11 @@ pdfMargin.addEventListener('change', () => {
 pdfSmartBreaks.addEventListener('change', () => {
   saveSettings({ pdfSmartBreaks: pdfSmartBreaks.checked });
 });
+if (pdfQuality) {
+  pdfQuality.addEventListener('change', () => {
+    saveSettings({ pdfQuality: pdfQuality.value });
+  });
+}
 pdfHeaderFooter.addEventListener('change', () => {
   saveSettings({ pdfHeaderFooter: pdfHeaderFooter.checked });
   updatePdfEstimate();
@@ -1166,21 +1204,57 @@ btnConfirmPdf.addEventListener('click', async () => {
   btnConfirmPdf.disabled = true;
   btnConfirmPdf.textContent = 'Generating PDF...';
   try {
-    const outCanvas = getExportCanvas();
     const shouldScrubMeta =
       currentSettings?.autoScrubPii !== false ||
       editor.annotations.some((a) => a.type === 'redact');
-    const { blob, pageCount } = await exportCanvasToPdf(outCanvas, {
+    const chosenQuality = pdfQuality ? pdfQuality.value : (currentSettings?.pdfQuality || 'lossless');
+    const pdfOpts = {
       layout: selectedPdfLayout,
       orientation: pdfOrientation.value,
       marginPt: selectedPdfLayout === 'continuous' ? 0 : Number(pdfMargin.value),
       smartBreaks: pdfSmartBreaks.checked,
       includeHeaderFooter: pdfHeaderFooter.checked,
+      quality: chosenQuality,
       scrubMetadata: shouldScrubMeta,
       title: titleInput.value.trim() || currentRecord.title,
       url: currentRecord.url,
       createdAt: currentRecord.createdAt
-    });
+    };
+
+    let exportResult;
+    if (selectedPdfLayout !== 'continuous' && hasActiveHdStrips() && !chkFrame.checked) {
+      const scaleX = currentRecord.nativeWidth / Math.max(1, currentRecord.width);
+      const scaleY = currentRecord.nativeHeight / Math.max(1, currentRecord.height);
+      const hdCrop = editor.crop
+        ? {
+            x: editor.crop.x * scaleX,
+            y: editor.crop.y * scaleY,
+            width: editor.crop.width * scaleX,
+            height: editor.crop.height * scaleY
+          }
+        : null;
+      exportResult = await exportHdStripsToPdf(
+        {
+          strips: currentRecord.hdStrips,
+          width: currentRecord.nativeWidth,
+          height: currentRecord.nativeHeight,
+          crop: hdCrop,
+          renderOverlays: (ctx, sliceRectHd) =>
+            editor.renderAnnotationsOnHdSlice(
+              ctx,
+              sliceRectHd,
+              currentRecord.nativeWidth,
+              currentRecord.nativeHeight
+            )
+        },
+        pdfOpts
+      );
+    } else {
+      const outCanvas = getExportCanvas();
+      exportResult = await exportCanvasToPdf(outCanvas, pdfOpts);
+    }
+
+    const { blob, pageCount } = exportResult;
     const filename = buildFilename({
       url: currentRecord.url,
       title: titleInput.value.trim() || currentRecord.title,

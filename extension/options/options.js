@@ -27,6 +27,7 @@ const optHideFixed = document.getElementById('optHideFixed');
 const optPdfLayout = document.getElementById('optPdfLayout');
 const optPdfOrientation = document.getElementById('optPdfOrientation');
 const optPdfMargin = document.getElementById('optPdfMargin');
+const optPdfQuality = document.getElementById('optPdfQuality');
 const optPdfSmartBreaks = document.getElementById('optPdfSmartBreaks');
 const optPdfHeaderFooter = document.getElementById('optPdfHeaderFooter');
 const optDownloadDir = document.getElementById('optDownloadDir');
@@ -97,6 +98,7 @@ async function init() {
   optPdfLayout.value = s.pdfLayout;
   optPdfOrientation.value = s.pdfOrientation;
   optPdfMargin.value = String(s.pdfMarginPt);
+  if (optPdfQuality) optPdfQuality.value = s.pdfQuality || 'lossless';
   optPdfSmartBreaks.checked = Boolean(s.pdfSmartBreaks);
   optPdfHeaderFooter.checked = Boolean(s.pdfHeaderFooter);
   optDownloadDir.value = s.downloadDir || '';
@@ -143,6 +145,9 @@ optHideFixed.addEventListener('change', () => persist({ hideFixedAfterFirst: opt
 optPdfLayout.addEventListener('change', () => persist({ pdfLayout: optPdfLayout.value }));
 optPdfOrientation.addEventListener('change', () => persist({ pdfOrientation: optPdfOrientation.value }));
 optPdfMargin.addEventListener('change', () => persist({ pdfMarginPt: Number(optPdfMargin.value) }));
+if (optPdfQuality) {
+  optPdfQuality.addEventListener('change', () => persist({ pdfQuality: optPdfQuality.value }));
+}
 optPdfSmartBreaks.addEventListener('change', () => persist({ pdfSmartBreaks: optPdfSmartBreaks.checked }));
 optPdfHeaderFooter.addEventListener('change', () => persist({ pdfHeaderFooter: optPdfHeaderFooter.checked }));
 

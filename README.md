@@ -1,8 +1,17 @@
 # DOMScrub
 
+[![CI & Supply-Chain Guard](https://github.com/gurseetsinghahuja/domscrub/actions/workflows/ci.yml/badge.svg)](https://github.com/gurseetsinghahuja/domscrub/actions/workflows/ci.yml)
+[![Chrome Web Store](https://img.shields.io/chrome-web-store/v/ilgbdeeccnhphhoecbmahgcfliopmjfa?label=Chrome%20Web%20Store&color=1d4ed8)](https://chromewebstore.google.com/detail/ilgbdeeccnhphhoecbmahgcfliopmjfa)
+[![Firefox Add-ons](https://img.shields.io/amo/v/domscrub?label=Firefox%20Add-ons&color=ea580c)](https://addons.mozilla.org/en-US/firefox/addon/domscrub/)
+[![npm domscrub](https://img.shields.io/npm/v/domscrub?label=npm%20domscrub&color=059669)](https://www.npmjs.com/package/domscrub)
+[![npm smart-canvas-pdf](https://img.shields.io/npm/v/smart-canvas-pdf?label=npm%20smart-canvas-pdf&color=059669)](https://www.npmjs.com/package/smart-canvas-pdf)
+[![GitHub Marketplace Action](https://img.shields.io/badge/GitHub%20Marketplace-Privacy%20%26%20Leak%20Guard-2563eb)](https://github.com/marketplace/actions/domscrub-privacy-leak-guard)
+[![License: MIT](https://img.shields.io/badge/License-MIT-0f172a)](./LICENSE)
+[![Runtime Dependencies: 0](https://img.shields.io/badge/dependencies-0-059669)](./package.json)
+
 **Zero-OCR offline PII and secret DOM redactor, smart whitespace-paginated PDF 1.4 engine, CI `.har` and EXIF GPS leak guard, and `connect-src 'none'` Manifest V3 extension for Chrome, Pure Chromium, Brave, Edge, and Firefox.**
 
-Website & Offline Browser Tools: **[domscrub.com](https://domscrub.com)** | Chrome Web Store: **[Add to Chrome](https://chromewebstore.google.com/detail/ilgbdeeccnhphhoecbmahgcfliopmjfa)** | License: **[MIT](./LICENSE)** | Runtime Dependencies: **0**
+Website & Offline Browser Tools: **[domscrub.com](https://domscrub.com)** | Chrome Web Store: **[Add to Chrome](https://chromewebstore.google.com/detail/ilgbdeeccnhphhoecbmahgcfliopmjfa)** | Firefox Add-ons: **[Add to Firefox](https://addons.mozilla.org/en-US/firefox/addon/domscrub/)** | License: **[MIT](./LICENSE)** | Runtime Dependencies: **0**
 
 Every day, developers, students, and support engineers paste screenshots, `.har` network recordings, and camera photos into ChatGPT, Claude, Gemini, Slack, and public GitHub Issues. Standard screenshot tools rasterize national IDs, IBANs, session cookies, and API keys directly into pixels, while standard HTML-to-PDF libraries slice lines of text horizontally across page breaks.
 
@@ -13,9 +22,9 @@ DOMScrub solves this before pixels leave your machine. Instead of running slow, 
 | Surface | Package / Target | Directory | Runtime Deps | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
 | **1. Core SDK & CLI** | [`domscrub`](https://www.npmjs.com/package/domscrub) | `packages/domscrub` | `0` | Sub-5ms DOM PII coordinate scanner, mathematical country ID validators, RGBA pixelate/blackout engine, `.har` scrubber, lossless EXIF GPS stripper, and Playwright `safeScreenshot()`. |
-| **2. Smart PDF Engine** | [`smart-canvas-pdf`](https://www.npmjs.com/package/smart-canvas-pdf) | `packages/smart-canvas-pdf` | `0` | Spec-compliant binary `%PDF-1.4` generator with horizontal pixel-row luminance variance whitespace pagination so A4 and Letter breaks never cut text lines in half. |
+| **2. Smart PDF Engine** | [`smart-canvas-pdf`](https://www.npmjs.com/package/smart-canvas-pdf) | `packages/smart-canvas-pdf` | `0` | Spec-compliant binary `%PDF-1.4` generator (lossless `/FlateDecode` `Predictor 12` + `/DCTDecode` JPEG) with 3-pane dark-mode whitespace pagination so A4 and Letter breaks never cut text lines in half. |
 | **3. GitHub Action** | `gurseetsinghahuja/domscrub@v1` | `action.yml` + `action/` | `0` | Node 20 pull-request scanner blocking unsanitized `.har` cookies/tokens, embedded binary EXIF `GPSInfo` (`0x8825`) image tags, and leaked live API keys. |
-| **4. Browser Extension & Web Suite** | [Chrome Web Store](https://chromewebstore.google.com/detail/ilgbdeeccnhphhoecbmahgcfliopmjfa) + [`domscrub.com`](https://domscrub.com) | `extension/` + `website/` | `0` | 100% offline full-page capture, auto-PII redaction studio, smart PDF export, and in-browser [`/har-scrubber/`](https://domscrub.com/har-scrubber/), [`/exif-stripper/`](https://domscrub.com/exif-stripper/), and [`/playground/`](https://domscrub.com/playground/) tools. |
+| **4. Browser Extension & Web Suite** | [Chrome Web Store](https://chromewebstore.google.com/detail/ilgbdeeccnhphhoecbmahgcfliopmjfa) + [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/domscrub/) + [`domscrub.com`](https://domscrub.com) | `extension/` + `website/` | `0` | 100% offline full-page & virtualized inner-scroll capture, auto-PII redaction studio, lossless smart PDF export, and in-browser [`/har-scrubber/`](https://domscrub.com/har-scrubber/), [`/exif-stripper/`](https://domscrub.com/exif-stripper/), and [`/playground/`](https://domscrub.com/playground/) tools. |
 
 ## Quick Start
 
@@ -127,9 +136,10 @@ DOMScrub is engineered for universal, zero-telemetry compatibility:
 * **Narrow Permissions**: Uses only `activeTab`, `scripting`, `storage`, `unlimitedStorage`, and `downloads`.
 * **Auto-Scrub Studio**: Captures full pages (`Ctrl+Shift+9`, or customize to `Ctrl+Shift+S` at `chrome://extensions/shortcuts`), visible viewports (`Ctrl+Shift+8`), custom regions, or specific DOM elements and opens the local Studio Editor with detected IBANs, national IDs, emails, password inputs, and API keys pre-masked for 1-click review before copying to ChatGPT, Claude, or GitHub.
 
-**1-click install (Chrome, Brave, Edge, Vivaldi, Opera, Arc):**
+**1-click install (Chrome, Firefox, Brave, Edge, Vivaldi, LibreWolf):**
 
-* Install directly from the **[Chrome Web Store](https://chromewebstore.google.com/detail/ilgbdeeccnhphhoecbmahgcfliopmjfa)**.
+* **Chrome, Brave, Edge, Vivaldi, Opera & Arc:** Install from the **[Chrome Web Store](https://chromewebstore.google.com/detail/ilgbdeeccnhphhoecbmahgcfliopmjfa)** (verified publisher `domscrub.com`).
+* **Mozilla Firefox, LibreWolf, Zen & Waterfox:** Install from **[Firefox Add-ons (AMO)](https://addons.mozilla.org/en-US/firefox/addon/domscrub/)**.
 
 **Load locally from source (Pure Chromium & Ungoogled-Chromium):**
 
@@ -164,18 +174,21 @@ Want to contribute to open-source privacy tooling? Pick any country below and fo
 
 | Country | ISO | Target Identifier | Checksum Algorithm | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| Norway | `NO` | Fodselsnummer (11 digits) | Dual weighted Modulo-11 (`k1`, `k2`) | Open for PR |
-| Denmark | `DK` | CPR-nummer (10 digits) | Valid calendar date + century rule | Open for PR |
-| Estonia | `EE` | Isikukood (11 digits) | Two-pass weighted Modulo-11 | Open for PR |
-| Netherlands | `NL` | Burgerservicenummer (BSN) | 9-digit `11-proef` weighted Modulo-11 | Open for PR |
 | France | `FR` | Numero INSEE (NIR, 15 digits) | `97 - (NIR % 97)` two-digit control key | Shipped in v1.0.2 (#16) |
-| Spain | `ES` | DNI / NIE | Modulo-23 control letter table (`TRWAGMYFPDXBNJZSQVHLCKE`) | Open for PR |
-| Italy | `IT` | Codice Fiscale (16 chars) | Odd/even alphanumeric weight table Modulo-26 | Open for PR |
-| Poland | `PL` | PESEL (11 digits) | Weights `[1, 3, 7, 9]` Modulo-10 + century-encoded month | Open for PR |
-| Canada | `CA` | Social Insurance Number (SIN) | 9-digit Luhn Modulo-10 | Open for PR |
 | Brazil | `BR` | CPF (11 digits) | Dual cascading Modulo-11 check digits | Shipped in v1.0.2 (#17) |
-| Australia | `AU` | Tax File Number (TFN) | 8/9-digit weighted Modulo-11 (`[1,4,3,7,5,8,6,9,10]`) | Open for PR |
-| Singapore | `SG` | NRIC / FIN | Prefix-offset weighted Modulo-11 letter table | Open for PR |
+| Japan | `JP` | MyNumber (12 digits) | Cabinet Office weighted Modulo-11 check digit | Shipped in v1.0.2 (#18) |
+| United Kingdom | `GB` | NHS Number (10 digits) | Weighted `[10..2]` Modulo-11 check digit | Shipped in v1.0.3 (#19) |
+| Norway | `NO` | Fodselsnummer (11 digits) | Dual weighted Modulo-11 (`k1`, `k2`) | Open for PR (#6) |
+| Estonia & Lithuania | `EE`/`LT` | Isikukood (11 digits) | Two-pass weighted Modulo-11 | Open for PR (#7) |
+| Netherlands | `NL` | Burgerservicenummer (BSN) | 9-digit `11-proef` weighted Modulo-11 | Open for PR (#1) |
+| Spain | `ES` | DNI / NIE | Modulo-23 control letter table (`TRWAGMYFPDXBNJZSQVHLCKE`) | Open for PR (#3) |
+| Italy | `IT` | Codice Fiscale (16 chars) | Odd/even alphanumeric weight table Modulo-26 | Open for PR (#11) |
+| Poland | `PL` | PESEL (11 digits) | Weights `[1, 3, 7, 9]` Modulo-10 + century-encoded month | Open for PR (#2) |
+| Canada | `CA` | Social Insurance Number (SIN) | 9-digit Luhn Modulo-10 | Open for PR (#5) |
+| Australia | `AU` | Tax File Number (TFN) | 8/9-digit weighted Modulo-11 (`[1,4,3,7,5,8,6,9,10]`) | Open for PR (#10) |
+| Singapore | `SG` | NRIC / FIN | Prefix-offset weighted Modulo-11 letter table | Open for PR (#12) |
+| South Korea | `KR` | RRN (13 digits) | Weighted `[2..9,2..5]` Modulo-11 check digit | Open for PR (#14) |
+| Switzerland | `CH` | AHV / AVS (`756` EAN-13) | 13-digit GS1 EAN-13 Modulo-10 check digit | Open for PR (#15) |
 
 ## Local Development & Verification
 

@@ -9,6 +9,8 @@ export type PaperName = 'a4' | 'letter' | 'legal' | 'single';
 export type PaperOption = PaperName | 'continuous';
 export type PageOrientation = 'portrait' | 'landscape';
 export type PdfColorSpace = 'DeviceGray' | 'DeviceRGB' | 'DeviceCMYK';
+export type PdfImageFilter = 'DCTDecode' | 'FlateDecode';
+export type PdfCompressionMode = 'jpeg' | 'lossless';
 
 export interface PaperBox {
   readonly width: number;
@@ -72,6 +74,16 @@ export declare function sanitizePdfMetadataText(text: string): string;
  * percent-decoded PII and secret tokens from URLs before PDF footer embedding.
  */
 export declare function sanitizePdfUrl(rawUrl: string): string;
+
+/**
+ * Compress an RGBA pixel buffer into a lossless PDF 1.4 /FlateDecode RGB stream
+ * using PNG Up scanline prediction (/Predictor 12, /Colors 3, /BitsPerComponent 8).
+ */
+export declare function encodeRgbaToFlateRgb(
+  rgba: Uint8Array | Uint8ClampedArray,
+  width: number,
+  height: number
+): Promise<Uint8Array>;
 
 export interface JpegDimensions {
   width: number;
@@ -186,11 +198,40 @@ export interface PdfJpegPageSpec {
   footerRight?: string;
 }
 
+export interface PdfFlatePageSpec {
+  imageBytes: Uint8Array | ArrayBuffer;
+  filter: 'FlateDecode';
+  predictor?: number;
+  imgWidth: number;
+  imgHeight: number;
+  colorSpace?: PdfColorSpace;
+  bitsPerComponent?: number;
+  pageWidthPt?: number;
+  pageHeightPt?: number;
+  drawX?: number;
+  drawY?: number;
+  drawW?: number;
+  drawH?: number;
+  headerText?: string;
+  footerLeft?: string;
+  footerRight?: string;
+}
+
+export type PdfImagePageSpec = PdfJpegPageSpec | PdfFlatePageSpec;
+
+/**
+ * Build a spec-compliant binary PDF 1.4 Uint8Array from lossless /FlateDecode or JPEG /DCTDecode page descriptors.
+ */
+export declare function buildPdfFromImages(
+  pages: Array<Uint8Array | ArrayBuffer | PdfImagePageSpec>,
+  options?: PdfLayoutOptions
+): Uint8Array;
+
 /**
  * Build a spec-compliant binary PDF 1.4 Uint8Array from JPEG page buffers or explicit page descriptors.
  */
 export declare function buildPdfFromJpegs(
-  pages: Array<Uint8Array | ArrayBuffer | PdfJpegPageSpec>,
+  pages: Array<Uint8Array | ArrayBuffer | PdfImagePageSpec>,
   options?: PdfLayoutOptions
 ): Uint8Array;
 
@@ -218,6 +259,10 @@ export interface CanvasToSmartPdfOptions extends PdfLayoutOptions {
   orphanThresholdRatio?: number;
   /** Maximum row noise threshold classified as clean whitespace (default: 12). */
   varianceThreshold?: number;
+  /** Image compression mode: 'jpeg' (/DCTDecode, default) or 'lossless' (/FlateDecode + /Predictor 12). */
+  compression?: PdfCompressionMode;
+  /** Alias supporting 'lossless' | 'compact'. */
+  quality?: 'lossless' | 'compact';
   /** JPEG slice encoding quality in 0..1 (default: 0.92). */
   jpegQuality?: number;
   /** Background fill color behind transparent canvas pixels (default: '#ffffff'). */

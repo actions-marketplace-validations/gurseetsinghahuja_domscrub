@@ -13,10 +13,10 @@ When developers export a tall full-page screenshot, invoice, dashboard, or HTML 
 
 `smart-canvas-pdf` solves both problems in ~15 KB of readable, zero-dependency ESM:
 
-1. **Pixel-row variance whitespace pagination:** Around every candidate page break, `computeSmartPageSlices` evaluates horizontal luminance standard deviation, RGB channel deviation, vertical neighbor edge stability (so 1px table borders are avoided), and a gentle distance penalty. Cuts land cleanly inside whitespace gaps between lines of text or table rows.
+1. **Pixel-row variance & 3-pane dark-mode whitespace pagination:** Around every candidate page break, `computeSmartPageSlices` combines horizontal luminance standard deviation, trimmed neighbor-delta RMS (ignoring vertical sidebar borders on 2-pane and 3-pane dark/light layouts), vertical neighbor edge stability (so 1px table borders are avoided), and a gentle distance penalty. Cuts land cleanly inside whitespace gaps between lines of text or table rows.
 2. **Orphan-tail absorption:** Trailing remainders of 4% or less (`orphanThresholdRatio = 0.04`) are absorbed into the final page so users never get an awkward sliver page at the end of a document.
 3. **Strip-cached pixel scanning:** `canvasToSmartPdf` reads 64-row `getImageData` strips only inside candidate break windows instead of allocating hundreds of megabytes for full-page retina captures.
-4. **Spec-compliant binary PDF 1.4:** `buildPdfFromJpegs` embeds raw JPEG slices directly as `/DCTDecode` Image XObjects with vector Type1 Helvetica (`/WinAnsiEncoding`) headers and footers, exact 20-byte `xref` offsets, and zero runtime network calls.
+4. **Lossless `/FlateDecode` (`Predictor 12`) & JPEG `/DCTDecode` PDF 1.4:** `buildPdfFromImages` (and alias `buildPdfFromJpegs`) embeds either crisp lossless PNG-Up predicted RGB streams (`encodeRgbaToFlateRgb` via Web Streams `CompressionStream('deflate')`) or raw JPEG slices directly as PDF 1.4 Image XObjects with vector Type1 Helvetica (`/WinAnsiEncoding`) headers and footers, automatic 12-validator PII metadata scrubbing, exact 20-byte `xref` offsets, and zero runtime network calls.
 
 ## Comparison
 
@@ -128,8 +128,9 @@ for (const slice of slices) {
 | `computeSmartPageSlices(options)` | Scans horizontal pixel-row luminance variance around candidate breaks (`{ width, height, targetSliceHeight, searchWindowRatio, getRgbaRow, orphanThresholdRatio }`) and returns `{ index, startY, endY, height }[]`. |
 | `computeFixedPageSlices(height, targetSliceHeight, orphanThresholdRatio)` | Computes uniform fixed-height slices with `<= 4%` orphan-tail absorption when smart breaks are disabled. |
 | `parseJpegDimensions(jpegBytes)` | Pure binary `SOF0` / `SOF1` / `SOF2` JPEG parser returning `{ width, height, components, bitsPerComponent, colorSpace, progressive, sofMarker }` without Canvas or DOM APIs. |
-| `buildPdfFromJpegs(pages, options)` | Writes a spec-compliant `%PDF-1.4` `Uint8Array` with `/DCTDecode` XObjects, WinAnsi vector Helvetica headers/footers, and exact 20-byte `xref` byte offsets. |
-| `canvasToSmartPdf(canvas, options)` | Browser and worker helper accepting an `HTMLCanvasElement` or `OffscreenCanvas`, running strip-cached `getImageData` smart pagination, encoding JPEG slices, and returning `Promise<Uint8Array>`. |
+| `encodeRgbaToFlateRgb(rgba, width, height)` | Compresses raw RGBA pixels into a lossless PDF 1.4 `/FlateDecode` RGB stream with PNG Up scanline prediction (`/Predictor 12`) using built-in `CompressionStream('deflate')`. |
+| `buildPdfFromImages(pages, options)` | Writes a spec-compliant `%PDF-1.4` `Uint8Array` supporting both lossless `/FlateDecode` (`/Predictor 12`) and `/DCTDecode` JPEG XObjects, WinAnsi vector Helvetica headers/footers, and exact 20-byte `xref` byte offsets (`buildPdfFromJpegs` is preserved as an alias). |
+| `canvasToSmartPdf(canvas, options)` | Browser and worker helper accepting an `HTMLCanvasElement` or `OffscreenCanvas`, running strip-cached `getImageData` smart pagination, encoding `'jpeg'` (default) or `'lossless'` slices, and returning `Promise<Uint8Array>`. |
 | `estimatePdfPageCount(width, height, options)` | Synchronous page count estimator for live export dialogs. |
 | `escapePdfString(text)` | Encodes strings safely into 7-bit ASCII with WinAnsi octal escapes (`\ddd`) and escaped parentheses/backslashes so `xref` byte offsets never drift. |
 | `sanitizePdfMetadataText(text)` | Zero-dependency scrubber redacting live API keys, JWTs, emails, and mathematically valid IDs/cards/IBANs from PDF `/Title` and header/footer text (enabled by default unless `sanitizeMetadata: false`). |

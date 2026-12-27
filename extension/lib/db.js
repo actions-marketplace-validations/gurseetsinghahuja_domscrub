@@ -84,6 +84,12 @@ export async function listCaptures(limit = 100, { includeEphemeral = false } = {
         cursor.continue();
         return;
       }
+      let byteSize = val.blob ? val.blob.size : 0;
+      if (Array.isArray(val.hdStrips)) {
+        for (const st of val.hdStrips) {
+          if (st?.blob?.size) byteSize += st.blob.size;
+        }
+      }
       results.push({
         id: val.id,
         title: val.title,
@@ -91,9 +97,11 @@ export async function listCaptures(limit = 100, { includeEphemeral = false } = {
         mode: val.mode,
         width: val.width,
         height: val.height,
+        nativeWidth: val.nativeWidth || val.width,
+        nativeHeight: val.nativeHeight || val.height,
         dpr: val.dpr,
         piiCount: Array.isArray(val.detectedPii) ? val.detectedPii.length : 0,
-        byteSize: val.blob ? val.blob.size : 0,
+        byteSize,
         createdAt: val.createdAt,
         ephemeral: Boolean(val.ephemeral),
         thumbnailBlob: val.thumbnailBlob || null

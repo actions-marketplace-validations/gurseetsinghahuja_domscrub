@@ -59,6 +59,148 @@ export function escapePdfString(text) {
 }
 
 /**
+ * Compress an RGBA pixel buffer to a lossless PDF 1.4 FlateDecode RGB stream
+ * using PNG Up row prediction (/Predictor 12, /Colors 3, /BitsPerComponent 8).
+ * Produces razor-sharp text and code on both light and dark UIs with compact file sizes.
+ *
+ * @param {Uint8ClampedArray | Uint8Array} rgba
+ * @param {number} width
+ * @param {number} height
+ * @returns {Promise<Uint8Array>}
+ */
+export async function encodeRgbaToFlateRgb(rgba, width, height) {
+  const rowRgbBytes = width * 3;
+  const stride = rowRgbBytes + 1;
+  const raw = new Uint8Array(height * stride);
+  let prevRgbRow = null;
+
+  for (let y = 0; y < height; y++) {
+    const outRow = y * stride;
+    raw[outRow] = 2; // PNG Up filter (Predictor 12)
+    const rgbaRow = y * width * 4;
+    const curRgbRow = new Uint8Array(rowRgbBytes);
+
+    for (let x = 0, src = rgbaRow, dst = 0; x < width; x++, src += 4, dst += 3) {
+      const a = rgba[src + 3];
+      if (a === 255) {
+        curRgbRow[dst] = rgba[src];
+        curRgbRow[dst + 1] = rgba[src + 1];
+        curRgbRow[dst + 2] = rgba[src + 2];
+      } else if (a === 0) {
+        curRgbRow[dst] = 255;
+        curRgbRow[dst + 1] = 255;
+        curRgbRow[dst + 2] = 255;
+      } else {
+        const inv = 255 - a;
+        curRgbRow[dst] = Math.round((rgba[src] * a + 255 * inv) / 255);
+        curRgbRow[dst + 1] = Math.round((rgba[src + 1] * a + 255 * inv) / 255);
+        curRgbRow[dst + 2] = Math.round((rgba[src + 2] * a + 255 * inv) / 255);
+      }
+    }
+
+    if (prevRgbRow === null) {
+      raw.set(curRgbRow, outRow + 1);
+    } else {
+      for (let i = 0; i < rowRgbBytes; i++) {
+        raw[outRow + 1 + i] = (curRgbRow[i] - prevRgbRow[i]) & 0xff;
+      }
+    }
+    prevRgbRow = curRgbRow;
+  }
+
+  const cs = new CompressionStream('deflate');
+  const writer = cs.writable.getWriter();
+  const reader = cs.readable.getReader();
+
+  const readAll = (async () => {
+    const chunks = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      total += value.length;
+    }
+    const out = new Uint8Array(total);
+    let pos = 0;
+    for (const c of chunks) {
+      out.set(c, pos);
+      pos += c.length;
+    }
+    return out;
+  })();
+
+  const writeAll = (async () => {
+    const CHUNK = 1024 * 1024;
+    for (let off = 0; off < raw.length; off += CHUNK) {
+      await writer.write(raw.subarray(off, Math.min(raw.length, off + CHUNK)));
+    }
+    await writer.close();
+  })();
+
+  const [compressed] = await Promise.all([readAll, writeAll]);
+  return compressed;
+}
+
+/**
+ * Score how busy a horizontal pixel row is using trimmed neighbor-delta RMS.
+ * Dropping up to 6 sharp column-border jumps makes clean dark/light gaps between text
+ * score near 0 even on 3-pane dashboards and IDE layouts with vertical sidebar dividers,
+ * while still rejecting short single-word text and code lines.
+ */
+function scoreRowActivity(rgba, width, height, y, stepX) {
+  const rowOffset = y * width * 4;
+  const diffs = [];
+  let prevIdx = rowOffset;
+
+  for (let x = stepX; x < width; x += stepX) {
+    const idx = rowOffset + x * 4;
+    const d =
+      (Math.abs(rgba[idx] - rgba[prevIdx]) +
+        Math.abs(rgba[idx + 1] - rgba[prevIdx + 1]) +
+        Math.abs(rgba[idx + 2] - rgba[prevIdx + 2])) /
+      3;
+    diffs.push(d);
+    prevIdx = idx;
+  }
+
+  if (diffs.length === 0) return 0;
+
+  const dropCount = diffs.length > 48 ? 6 : diffs.length > 16 ? 4 : 0;
+  if (dropCount > 0) {
+    diffs.sort((a, b) => a - b);
+  }
+  const usable = Math.max(1, diffs.length - dropCount);
+  let sqSum = 0;
+  for (let i = 0; i < usable; i++) {
+    const d = diffs[i];
+    sqSum += d * d;
+  }
+  const horizRms = Math.sqrt(sqSum / usable);
+
+  // Small vertical continuity check so a 1px horizontal <hr> divider is penalized vs real blank margin
+  let vertPenalty = 0;
+  if (y > 0 && y < height - 1) {
+    const upOffset = (y - 1) * width * 4;
+    let vSum = 0;
+    let vCount = 0;
+    for (let x = 0; x < width; x += stepX * 2) {
+      const i = rowOffset + x * 4;
+      const u = upOffset + x * 4;
+      vSum +=
+        (Math.abs(rgba[i] - rgba[u]) +
+          Math.abs(rgba[i + 1] - rgba[u + 1]) +
+          Math.abs(rgba[i + 2] - rgba[u + 2])) /
+        3;
+      vCount++;
+    }
+    vertPenalty = (vSum / Math.max(1, vCount)) * 0.35;
+  }
+
+  return horizRms + vertPenalty;
+}
+
+/**
  * Compute smart page break Y positions (in image pixels) so paginated PDFs avoid
  * slicing straight through lines of text whenever a clean whitespace gap exists nearby.
  *
@@ -81,32 +223,6 @@ export function computeSmartPageSlices(rgba, width, height, targetSliceHeight, o
   const slices = [];
   let cursorY = 0;
 
-  const rowVariance = (y) => {
-    const rowOffset = y * width * 4;
-    let sumR = 0, sumG = 0, sumB = 0;
-    let count = 0;
-    for (let x = 0; x < width; x += stepX) {
-      const idx = rowOffset + x * 4;
-      sumR += rgba[idx];
-      sumG += rgba[idx + 1];
-      sumB += rgba[idx + 2];
-      count++;
-    }
-    if (count === 0) return 0;
-    const avgR = sumR / count;
-    const avgG = sumG / count;
-    const avgB = sumB / count;
-    let diffSum = 0;
-    for (let x = 0; x < width; x += stepX) {
-      const idx = rowOffset + x * 4;
-      diffSum +=
-        Math.abs(rgba[idx] - avgR) +
-        Math.abs(rgba[idx + 1] - avgG) +
-        Math.abs(rgba[idx + 2] - avgB);
-    }
-    return diffSum / (count * 3);
-  };
-
   while (cursorY < height) {
     // Absorb tiny <= 4% trailing tails into the final page to avoid awkward orphan pages
     if (height - cursorY <= Math.ceil(nominal * 1.04)) {
@@ -126,13 +242,13 @@ export function computeSmartPageSlices(rgba, width, height, targetSliceHeight, o
     let bestScore = Infinity;
 
     for (let y = nominalEnd; y >= minSearchY; y -= 2) {
-      const v = rowVariance(y);
+      const v = scoreRowActivity(rgba, width, height, y, stepX);
       const distancePenalty = ((nominalEnd - y) / Math.max(1, searchBand)) * 2.5;
       const score = v + distancePenalty;
       if (v <= varianceThreshold && score < bestScore) {
         bestScore = score;
         bestY = y;
-        if (v < 1.5) break;
+        if (v < 1.2) break;
       }
     }
 
@@ -159,10 +275,11 @@ export function computeFixedPageSlices(height, targetSliceHeight) {
 }
 
 /**
- * Build a spec-compliant PDF 1.4 binary Uint8Array from JPEG-encoded page specs.
+ * Build a spec-compliant PDF 1.4 binary Uint8Array from lossless FlateDecode (/Predictor 12)
+ * or JPEG (/DCTDecode) page specs while scrubbing metadata, header, and footer PII.
  * Pure function: runs identically in browser and Node.js.
  */
-export function buildPdfFromJpegs(pages, meta = {}) {
+export function buildPdfFromImages(pages, meta = {}) {
   if (!pages || pages.length === 0) {
     throw new Error('Cannot build PDF with zero pages');
   }
@@ -242,14 +359,22 @@ export function buildPdfFromJpegs(pages, meta = {}) {
     const imgObjId = 5 + i * 3;
     const contentObjId = imgObjId + 1;
     const pageObjId = imgObjId + 2;
+    const imgBytes = p.imageBytes || p.jpegBytes;
+    const filter = p.filter || 'DCTDecode';
+    const w = Math.round(p.imgWidth);
+    const h = Math.round(p.imgHeight);
+    const decodeParms =
+      filter === 'FlateDecode' && p.predictor
+        ? ` /DecodeParms << /Predictor ${p.predictor} /Colors 3 /BitsPerComponent 8 /Columns ${w} >>`
+        : '';
 
     startObj(imgObjId);
     pushText(
-      `<< /Type /XObject /Subtype /Image /Width ${Math.round(p.imgWidth)} /Height ${Math.round(p.imgHeight)} ` +
-        `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpegBytes.length} >>\n` +
+      `<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} ` +
+        `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /${filter}${decodeParms} /Length ${imgBytes.length} >>\n` +
         `stream\n`
     );
-    pushBytes(p.jpegBytes);
+    pushBytes(imgBytes);
     pushText('\nendstream\n');
     endObj();
 
@@ -340,6 +465,9 @@ export function buildPdfFromJpegs(pages, meta = {}) {
   return out;
 }
 
+/** Backward-compatible alias */
+export const buildPdfFromJpegs = buildPdfFromImages;
+
 /**
  * Preview how many PDF pages a canvas will produce with the selected PDF options.
  */
@@ -363,6 +491,34 @@ export function estimatePdfPageCount(imgWidth, imgHeight, options = {}) {
 }
 
 /**
+ * Encode a page-sized HTMLCanvasElement either as lossless FlateDecode RGB (sharpest for text and dark UI)
+ * or high-quality JPEG (compact for photo-heavy pages or giant single continuous pages).
+ */
+async function encodeCanvasForPdf(sliceCanvas, quality = 'lossless', jpegQuality = 0.95) {
+  const pixelCount = sliceCanvas.width * sliceCanvas.height;
+  const canUseLossless =
+    quality === 'lossless' &&
+    typeof CompressionStream === 'function' &&
+    pixelCount <= 20_000_000;
+
+  if (canUseLossless) {
+    const sctx = sliceCanvas.getContext('2d', { willReadFrequently: true });
+    const { data } = sctx.getImageData(0, 0, sliceCanvas.width, sliceCanvas.height);
+    const imageBytes = await encodeRgbaToFlateRgb(data, sliceCanvas.width, sliceCanvas.height);
+    return { imageBytes, filter: 'FlateDecode', predictor: 12 };
+  }
+
+  const blob = await new Promise((resolve, reject) => {
+    sliceCanvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error('Failed to encode PDF page image'))),
+      'image/jpeg',
+      jpegQuality
+    );
+  });
+  return { imageBytes: await blobToUint8Array(blob), filter: 'DCTDecode' };
+}
+
+/**
  * Export an HTMLCanvasElement to a local PDF Blob.
  */
 export async function exportCanvasToPdf(sourceCanvas, options = {}) {
@@ -371,7 +527,8 @@ export async function exportCanvasToPdf(sourceCanvas, options = {}) {
   const marginPt = Number(options.marginPt ?? (layout === 'continuous' ? 0 : 24));
   const smartBreaks = options.smartBreaks !== false;
   const includeHeaderFooter = Boolean(options.includeHeaderFooter);
-  const jpegQuality = Number(options.jpegQuality ?? 0.92);
+  const quality = options.quality || 'lossless';
+  const jpegQuality = Number(options.jpegQuality ?? 0.95);
   const scrubMeta = options.scrubMetadata !== false;
   const rawTitle = options.title || 'DOMScrub Capture';
   const rawUrl = options.url || '';
@@ -382,22 +539,15 @@ export async function exportCanvasToPdf(sourceCanvas, options = {}) {
   const imgW = sourceCanvas.width;
   const imgH = sourceCanvas.height;
 
-  const canvasSliceToJpeg = async (sy, sh) => {
+  const encodeSlice = async (sy, sh) => {
     const sliceCanvas = document.createElement('canvas');
     sliceCanvas.width = imgW;
     sliceCanvas.height = sh;
-    const sctx = sliceCanvas.getContext('2d', { alpha: false });
+    const sctx = sliceCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
     sctx.fillStyle = '#ffffff';
     sctx.fillRect(0, 0, imgW, sh);
     sctx.drawImage(sourceCanvas, 0, sy, imgW, sh, 0, 0, imgW, sh);
-    const blob = await new Promise((resolve, reject) => {
-      sliceCanvas.toBlob(
-        (b) => (b ? resolve(b) : reject(new Error('Failed to encode PDF page image'))),
-        'image/jpeg',
-        jpegQuality
-      );
-    });
-    return blobToUint8Array(blob);
+    return encodeCanvasForPdf(sliceCanvas, quality, jpegQuality);
   };
 
   const truncate = (str, max) => (str.length > max ? str.slice(0, max - 3) + '...' : str);
@@ -422,11 +572,11 @@ export async function exportCanvasToPdf(sourceCanvas, options = {}) {
     const pageW = drawW + marginPt * 2;
     const pageH = drawH + topPad + bottomPad;
 
-    const jpegBytes = await canvasSliceToJpeg(0, imgH);
-    const pdfBytes = buildPdfFromJpegs(
+    const encoded = await encodeSlice(0, imgH);
+    const pdfBytes = buildPdfFromImages(
       [
         {
-          jpegBytes,
+          ...encoded,
           imgWidth: imgW,
           imgHeight: imgH,
           pageWidthPt: pageW,
@@ -477,7 +627,7 @@ export async function exportCanvasToPdf(sourceCanvas, options = {}) {
   for (let i = 0; i < slices.length; i++) {
     const { startY, endY } = slices[i];
     const sh = Math.max(1, endY - startY);
-    const jpegBytes = await canvasSliceToJpeg(startY, sh);
+    const encoded = await encodeSlice(startY, sh);
     const rawDrawH = sh / pxPerPt;
     const fitScale = rawDrawH > contentH ? contentH / rawDrawH : 1;
     const drawW = contentW * fitScale;
@@ -486,7 +636,7 @@ export async function exportCanvasToPdf(sourceCanvas, options = {}) {
     const drawY = pageH - topPad - drawH;
 
     pdfPages.push({
-      jpegBytes,
+      ...encoded,
       imgWidth: imgW,
       imgHeight: sh,
       pageWidthPt: pageW,
@@ -501,9 +651,195 @@ export async function exportCanvasToPdf(sourceCanvas, options = {}) {
     });
   }
 
-  const pdfBytes = buildPdfFromJpegs(pdfPages, { title, createdAt, scrubMetadata: scrubMeta });
+  const pdfBytes = buildPdfFromImages(pdfPages, { title, createdAt, scrubMetadata: scrubMeta });
   return {
     blob: new Blob([pdfBytes], { type: 'application/pdf' }),
     pageCount: pdfPages.length
   };
+}
+
+/**
+ * Export full-resolution multi-strip captures (for ultra-tall pages that exceeded single-canvas
+ * limits) directly into a razor-sharp paginated PDF at full native DPR width, baking Auto-PII
+ * redactions and Studio annotations irreversibly onto every slice via renderOverlays.
+ */
+export async function exportHdStripsToPdf(hdSource, options = {}) {
+  const layout = options.layout === 'continuous' ? 'a4' : options.layout || 'a4';
+  const orientation = options.orientation || 'portrait';
+  const marginPt = Number(options.marginPt ?? 24);
+  const smartBreaks = options.smartBreaks !== false;
+  const includeHeaderFooter = Boolean(options.includeHeaderFooter);
+  const quality = options.quality || 'lossless';
+  const jpegQuality = Number(options.jpegQuality ?? 0.95);
+  const scrubMeta = options.scrubMetadata !== false;
+  const rawTitle = options.title || 'DOMScrub Capture';
+  const rawUrl = options.url || '';
+  const title = (scrubMeta ? sanitizeMetadataText(rawTitle) : rawTitle).trim() || 'DOMScrub Capture';
+  const url = rawUrl ? (scrubMeta ? sanitizeMetadataUrl(rawUrl) : rawUrl) : '';
+  const createdAt = options.createdAt || Date.now();
+
+  const { strips, width: fullW, height: fullH, crop = null, renderOverlays = null } = hdSource;
+  const regionX = crop ? Math.max(0, Math.round(crop.x)) : 0;
+  const regionY = crop ? Math.max(0, Math.round(crop.y)) : 0;
+  const imgW = crop ? Math.max(1, Math.min(Math.round(crop.width), fullW - regionX)) : fullW;
+  const imgH = crop ? Math.max(1, Math.min(Math.round(crop.height), fullH - regionY)) : fullH;
+
+  const base = PAGE_SIZES_PT[layout] || PAGE_SIZES_PT.a4;
+  const isLandscape = orientation === 'landscape';
+  const pageW = isLandscape ? base.height : base.width;
+  const pageH = isLandscape ? base.width : base.height;
+
+  const topPad = Math.max(marginPt, includeHeaderFooter ? 26 : 0);
+  const bottomPad = Math.max(marginPt, includeHeaderFooter ? 24 : 0);
+  const sidePad = marginPt;
+
+  const contentW = Math.max(40, pageW - sidePad * 2);
+  const contentH = Math.max(40, pageH - topPad - bottomPad);
+
+  const pxPerPt = imgW / contentW;
+  const targetSlicePxH = Math.max(100, Math.floor(contentH * pxPerPt));
+
+  const bmpCache = new Map();
+  const getStripBitmap = async (idx) => {
+    if (bmpCache.has(idx)) return bmpCache.get(idx);
+    if (bmpCache.size >= 2) {
+      const oldestKey = bmpCache.keys().next().value;
+      const oldBmp = bmpCache.get(oldestKey);
+      if (oldBmp && typeof oldBmp.close === 'function') oldBmp.close();
+      bmpCache.delete(oldestKey);
+    }
+    const bmp = await createImageBitmap(strips[idx].blob);
+    bmpCache.set(idx, bmp);
+    return bmp;
+  };
+
+  const compositeBand = async (relStartY, bandH) => {
+    const absStartY = regionY + relStartY;
+    const absEndY = absStartY + bandH;
+    const canvas = document.createElement('canvas');
+    canvas.width = imgW;
+    canvas.height = bandH;
+    const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, imgW, bandH);
+
+    for (let s = 0; s < strips.length; s++) {
+      const st = strips[s];
+      const stTop = st.y;
+      const stBottom = st.y + st.height;
+      if (stBottom <= absStartY || stTop >= absEndY) continue;
+
+      const ovTop = Math.max(absStartY, stTop);
+      const ovBottom = Math.min(absEndY, stBottom);
+      const ovH = ovBottom - ovTop;
+      if (ovH <= 0) continue;
+
+      const bmp = await getStripBitmap(s);
+      ctx.drawImage(
+        bmp,
+        regionX,
+        ovTop - stTop,
+        imgW,
+        ovH,
+        0,
+        ovTop - absStartY,
+        imgW,
+        ovH
+      );
+    }
+
+    if (typeof renderOverlays === 'function') {
+      renderOverlays(ctx, { x: regionX, y: absStartY, width: imgW, height: bandH });
+    }
+    return canvas;
+  };
+
+  const truncate = (str, max) => (str.length > max ? str.slice(0, max - 3) + '...' : str);
+  const footerDate = formatTimestamp(createdAt);
+
+  try {
+    const slices = [];
+    if (!smartBreaks || imgH <= targetSlicePxH) {
+      slices.push(...computeFixedPageSlices(imgH, targetSlicePxH));
+    } else {
+      const stepX = Math.max(1, Math.floor(imgW / 180));
+      let cursorY = 0;
+      while (cursorY < imgH) {
+        if (imgH - cursorY <= Math.ceil(targetSlicePxH * 1.04)) {
+          slices.push({ startY: cursorY, endY: imgH });
+          break;
+        }
+        const nominalEnd = cursorY + targetSlicePxH;
+        if (nominalEnd >= imgH) {
+          slices.push({ startY: cursorY, endY: imgH });
+          break;
+        }
+
+        const searchBand = Math.min(Math.floor(targetSlicePxH * 0.1), targetSlicePxH - 60);
+        const minSearchY = Math.max(cursorY + 60, nominalEnd - searchBand);
+        const bandH = nominalEnd - minSearchY + 1;
+        const bandCanvas = await compositeBand(minSearchY, bandH);
+        const bandData = bandCanvas
+          .getContext('2d', { willReadFrequently: true })
+          .getImageData(0, 0, imgW, bandH).data;
+
+        let bestY = nominalEnd;
+        let bestScore = Infinity;
+        for (let localY = bandH - 1; localY >= 0; localY -= 2) {
+          const v = scoreRowActivity(bandData, imgW, bandH, localY, stepX);
+          const distPenalty = ((bandH - 1 - localY) / Math.max(1, bandH)) * 2.5;
+          const score = v + distPenalty;
+          if (v <= 14 && score < bestScore) {
+            bestScore = score;
+            bestY = minSearchY + localY;
+            if (v < 1.2) break;
+          }
+        }
+
+        slices.push({ startY: cursorY, endY: bestY });
+        cursorY = bestY;
+      }
+    }
+
+    const pdfPages = [];
+    for (let i = 0; i < slices.length; i++) {
+      const { startY, endY } = slices[i];
+      const sh = Math.max(1, endY - startY);
+      const pageCanvas = await compositeBand(startY, sh);
+      const encoded = await encodeCanvasForPdf(pageCanvas, quality, jpegQuality);
+
+      const rawDrawH = sh / pxPerPt;
+      const fitScale = rawDrawH > contentH ? contentH / rawDrawH : 1;
+      const drawW = contentW * fitScale;
+      const drawH = rawDrawH * fitScale;
+      const drawX = sidePad + (contentW - drawW) / 2;
+      const drawY = pageH - topPad - drawH;
+
+      pdfPages.push({
+        ...encoded,
+        imgWidth: imgW,
+        imgHeight: sh,
+        pageWidthPt: pageW,
+        pageHeightPt: pageH,
+        drawX,
+        drawY,
+        drawW,
+        drawH,
+        headerText: includeHeaderFooter ? truncate(title, 78) : '',
+        footerLeft: includeHeaderFooter ? truncate(url || footerDate, 68) : '',
+        footerRight: includeHeaderFooter ? `Page ${i + 1} of ${slices.length}  |  ${footerDate}` : ''
+      });
+    }
+
+    const pdfBytes = buildPdfFromImages(pdfPages, { title, createdAt, scrubMetadata: scrubMeta });
+    return {
+      blob: new Blob([pdfBytes], { type: 'application/pdf' }),
+      pageCount: pdfPages.length
+    };
+  } finally {
+    for (const bmp of bmpCache.values()) {
+      if (bmp && typeof bmp.close === 'function') bmp.close();
+    }
+    bmpCache.clear();
+  }
 }

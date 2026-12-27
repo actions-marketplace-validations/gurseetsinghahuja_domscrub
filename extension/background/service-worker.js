@@ -19,7 +19,7 @@ import {
 } from '../lib/utils.js';
 
 const MIN_CAPTURE_INTERVAL_MS = 540;
-const MAX_CAPTURE_FRAMES = 65;
+const MAX_CAPTURE_FRAMES = 220;
 
 let activeCapture = null;
 let lastCaptureCallTs = 0;
@@ -159,14 +159,18 @@ async function saveAndOpenViewer({
     mode,
     width: stitched.width,
     height: stitched.height,
+    nativeWidth: stitched.nativeWidth || stitched.width,
+    nativeHeight: stitched.nativeHeight || stitched.height,
     cssWidth: stitched.cssWidth,
     cssHeight: stitched.cssHeight,
     dpr: stitched.outputScale,
+    nativeDpr: stitched.nativeScale || stitched.outputScale,
     wasScaled: stitched.wasScaled,
     frameCount,
     createdAt,
     ephemeral: Boolean(incognitoMode),
     blob: stitched.blob,
+    hdStrips: stitched.hdStrips || null,
     thumbnailBlob: stitched.thumbnailBlob,
     detectedPii,
     piiScanMs: Math.round((piiScanMs || 0) * 10) / 10,
@@ -241,16 +245,22 @@ async function captureScrollableRange(tab, options) {
 
   try {
     const frames = [];
-    const mergedPiiItems = Array.isArray(prep.piiItems) ? [...prep.piiItems] : [];
+    const mergedPiiItems = Array.isArray(prep.piiItems)
+      ? prep.piiItems.map((it) => ({ ...it, _frameIdx: 0 }))
+      : [];
     const seenPiiKeys = new Set(
       mergedPiiItems.map(
         (it) => `${it.type}|${Math.round((it.docX || 0) / 4)}|${Math.round((it.docY || 0) / 4)}`
       )
     );
-    const appendIncrementalPii = (list) => {
+    const appendIncrementalPii = (list, frameIdx = 0, yDelta = 0) => {
       if (!Array.isArray(list) || list.length === 0) return;
-      for (const it of list) {
-        if (it.fixedZone) continue;
+      for (const rawIt of list) {
+        if (rawIt.fixedZone) continue;
+        const it =
+          rawIt.inInnerScroll && yDelta !== 0
+            ? { ...rawIt, docY: (rawIt.docY || 0) + yDelta, _frameIdx: frameIdx }
+            : { ...rawIt, _frameIdx: frameIdx };
         const key = `${it.type}|${Math.round((it.docX || 0) / 4)}|${Math.round((it.docY || 0) / 4)}`;
         if (!seenPiiKeys.has(key)) {
           seenPiiKeys.add(key);
@@ -260,12 +270,20 @@ async function captureScrollableRange(tab, options) {
     };
 
     if (prep.innerScroll) {
-      const { rect, scrollHeight } = prep.innerScroll;
-      let dynamicScrollHeight = scrollHeight;
-      let maxCoveredInnerY = 0;
-      let nextY = 0;
+      const { rect } = prep.innerScroll;
+      let liveScrollHeight = prep.innerScroll.scrollHeight;
+      const isMultiFrame = liveScrollHeight > rect.height + 6;
+      const edgeInset = isMultiFrame
+        ? Math.min(60, Math.max(20, Math.floor(rect.height * 0.09)))
+        : 0;
+      const seamOverlap =
+        edgeInset > 0 ? Math.min(32, Math.max(18, Math.floor(rect.height * 0.04))) : 0;
+      const maxStepY = Math.max(80, rect.height - edgeInset * 2);
+      const stepByY = Math.max(72, maxStepY - seamOverlap);
+
       let lastActualY = -1;
       let frameIdx = 0;
+      let stallRetries = 0;
 
       while (frameIdx < MAX_CAPTURE_FRAMES) {
         if (activeCapture?.cancelled) return { cancelled: true };
@@ -273,7 +291,10 @@ async function captureScrollableRange(tab, options) {
           throw new Error('Capture stopped because the tab was switched or closed.');
         }
 
-        const estTotal = Math.max(1, Math.ceil(dynamicScrollHeight / Math.max(80, rect.height)));
+        const estTotal = Math.max(
+          frameIdx + 1,
+          1 + Math.ceil(Math.max(0, liveScrollHeight - rect.height) / Math.max(72, stepByY))
+        );
 
         if (frameIdx > 0) {
           chrome.tabs
@@ -288,33 +309,54 @@ async function captureScrollableRange(tab, options) {
         }
 
         const isFirst = frameIdx === 0;
-        const isLast = nextY + rect.height >= dynamicScrollHeight - 2;
-        await setBadge(`${frameIdx + 1}/${Math.max(estTotal, frameIdx + 1)}`);
+        await setBadge(`${frameIdx + 1}/${estTotal}`);
 
         const stepRes = await chrome.tabs.sendMessage(tab.id, {
           type: 'DOMSCRUB_SCROLL_FRAME',
           targetX: 0,
-          targetY: nextY,
+          targetY: frameIdx * stepByY,
+          stepByY: isFirst ? 0 : stepByY,
+          maxStepY,
           isFirst,
-          isLast,
+          isLast: false,
           current: frameIdx + 1,
-          total: Math.max(estTotal, frameIdx + 1)
+          total: estTotal
         });
         if (stepRes?.cancelled) return { cancelled: true };
 
-        if (stepRes?.innerScrollHeight && stepRes.innerScrollHeight > dynamicScrollHeight) {
-          dynamicScrollHeight = Math.min(stepRes.innerScrollHeight, scrollHeight + rect.height * 10);
+        if (typeof stepRes.innerScrollHeight === 'number' && stepRes.innerScrollHeight > 0) {
+          liveScrollHeight = stepRes.innerScrollHeight;
         }
-        appendIncrementalPii(stepRes?.piiItems);
 
-        if (frameIdx > 0 && Math.abs(stepRes.scrollY - lastActualY) < 2) {
+        const movedDelta =
+          frameIdx === 0
+            ? rect.height
+            : (stepRes.visualDeltaY ?? Math.abs(stepRes.scrollY - lastActualY));
+
+        if (frameIdx > 0 && movedDelta < 2) {
+          if (!stepRes.atBottom && stallRetries < 2) {
+            stallRetries++;
+            await sleep(240);
+            continue;
+          }
           break;
         }
+        stallRetries = 0;
 
         const blob = await captureVisibleTabPaced(tab.windowId);
         const post = await chrome.tabs.sendMessage(tab.id, { type: 'DOMSCRUB_READ_SCROLL' }).catch(() => null);
         const capturedX = post?.ok ? post.scrollX : stepRes.scrollX;
         const capturedY = post?.ok ? post.scrollY : stepRes.scrollY;
+        const reachedBottom = Boolean(post?.ok ? post.atBottom : stepRes.atBottom);
+        if (post?.ok && typeof post.innerScrollHeight === 'number' && post.innerScrollHeight > 0) {
+          liveScrollHeight = post.innerScrollHeight;
+        }
+
+        appendIncrementalPii(
+          stepRes?.piiItems,
+          frameIdx,
+          capturedY - (stepRes.scrollY || 0)
+        );
 
         frames.push({
           blob,
@@ -329,25 +371,36 @@ async function captureScrollableRange(tab, options) {
         lastActualY = capturedY;
         frameIdx++;
 
-        const covered = capturedY + rect.height;
-        maxCoveredInnerY = Math.max(maxCoveredInnerY, covered);
-        if (covered >= dynamicScrollHeight - 1) break;
-        nextY = covered;
+        if (reachedBottom) break;
       }
 
-      const finalInnerScroll = {
+      const rawInnerScroll = {
         ...prep.innerScroll,
-        scrollHeight: Math.max(
-          rect.height,
-          Math.min(dynamicScrollHeight, maxCoveredInnerY || dynamicScrollHeight)
-        )
+        scrollHeight: liveScrollHeight,
+        edgeInset: frames.length > 1 ? edgeInset : 0
       };
 
       const stitched = await stitchFrames(frames, {
         totalWidth: prep.totalWidth,
         totalHeight: prep.totalHeight,
-        innerScroll: finalInnerScroll
+        innerScroll: rawInnerScroll
       });
+
+      // Apply any sub-pixel seam refinement shifts to incremental inner-scroll PII coordinates
+      if (Array.isArray(stitched.frameYShiftsCss)) {
+        for (const it of mergedPiiItems) {
+          if (it.inInnerScroll && typeof it._frameIdx === 'number') {
+            const corr = stitched.frameYShiftsCss[it._frameIdx] || 0;
+            if (corr !== 0) it.docY += corr;
+          }
+        }
+      }
+
+      const finalInnerScroll = {
+        ...rawInnerScroll,
+        scrollHeight: stitched.effectiveInnerScrollHeight || liveScrollHeight
+      };
+
       return {
         ok: true,
         stitched,

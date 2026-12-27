@@ -35,6 +35,7 @@ export const DEFAULT_SETTINGS = {
   pdfMarginPt: 24,
   pdfSmartBreaks: true,
   pdfHeaderFooter: true,
+  pdfQuality: 'lossless', // 'lossless' | 'compact'
 
   // Studio appearance ('light' Daylight-First default | 'dark' Mineral Indigo-Slate)
   studioTheme: 'light'
