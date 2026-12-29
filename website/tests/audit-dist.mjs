@@ -149,6 +149,24 @@ if (fs.existsSync(robotsPath)) {
   assert(!/localhost|127\.0\.0\.1/i.test(robots), 'robots.txt contains localhost leak');
 }
 
+const indexNowModule = await import(pathToFileURL(path.join(websiteRoot, 'scripts', 'indexnow-ping.mjs')).href);
+const { key: indexNowKey, fileName: indexNowFile } = indexNowModule.findIndexNowKey(distDir);
+assert(
+  /^[0-9a-f]{32}$/.test(indexNowKey) && fs.existsSync(path.join(distDir, indexNowFile)),
+  'dist/ must contain a valid 32-character hex IndexNow verification key file'
+);
+const indexNowDry = await indexNowModule.submitIndexNow({
+  publicDir: distDir,
+  sitemapPath: path.join(distDir, 'sitemap.xml'),
+  statePath: path.join(distDir, '.nonexistent-indexnow-state.json'),
+  dryRun: true,
+  skipLiveCheck: true,
+});
+assert(
+  indexNowDry.status === 'dry_run' && indexNowDry.counts.total === 10,
+  `IndexNow dry-run must queue all 8 canonical HTML routes + llms.txt + llms-full.txt (got ${indexNowDry.counts.total})`
+);
+
 const llmsPath = path.join(distDir, 'llms.txt');
 const llmsFullPath = path.join(distDir, 'llms-full.txt');
 assert(fs.existsSync(llmsPath), 'Missing dist/llms.txt');

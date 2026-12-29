@@ -16,6 +16,7 @@ extension/dist/unpacked/
 npm-debug.log*
 coverage/
 .tmp/
+website/.indexnow-state.json
 
 # Environment and credentials
 .env
